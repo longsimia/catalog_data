@@ -5615,7 +5615,7 @@ function getPublicPreviewContentUrl(cfg, token, accessToken = '') {
   return `/api/preview-share/${encodeURIComponent(token)}${query ? '?' + query : ''}`;
 }
 
-function renderPreviewShareDocument(meta, styles, content) {
+function renderPreviewShareDocument(meta, styles, content, headExtra = '') {
   return `<!doctype html>
 <html lang="zh-Hant">
 <head>
@@ -5714,7 +5714,7 @@ function renderSharedOckitSite(cfg, resolved, meta, accessToken) {
   const icon = faviconUrl ? `<link rel="icon" href="${escapeXml(faviconUrl.href)}">` : '';
   const src = JSON.stringify(url.href).replace(/</g, '\\u003c');
   return renderPreviewShareDocument(meta, 'body{margin:0}iframe{display:block;width:100%;height:100vh;border:0}',
-    `${icon}<iframe id="site" title="角色頁" sandbox="allow-scripts allow-popups" referrerpolicy="no-referrer"></iframe>
+    `<iframe id="site" title="角色頁" sandbox="allow-scripts allow-popups" referrerpolicy="no-referrer"></iframe>
     <script>document.getElementById('site').src = ${src} + location.hash;</script>`);
 }
 
