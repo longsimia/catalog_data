@@ -5709,9 +5709,23 @@ function renderSharedOckitSite(cfg, resolved, meta, accessToken) {
   const revision = getOckitRevision(item);
   if (revision) url.searchParams.set('rev', revision);
   const favicon = item.ockitSite.favicon;
-  const faviconUrl = favicon ? new URL(favicon.split('/').map(encodeURIComponent).join('/'), url) : null;
-  if (faviconUrl) faviconUrl.search = url.search;
-  const icon = faviconUrl ? `<link rel="icon" href="${escapeXml(faviconUrl.href)}">` : '';
+  let icon = '';
+  if (favicon) {
+    // 直接把圖示內嵌成 data URL，瀏覽器不必再另外下載（避免跨網域、密碼、快取等問題）
+    try {
+      const file = path.join(collUploadDir(share.collection, item.id), OCKIT_FOLDER, ockitRelativePath(favicon));
+      const stat = fs.statSync(file, { throwIfNoEntry: false });
+      if (stat && stat.isFile() && stat.size <= 256 * 1024) {
+        const type = getPreviewMediaMimeType(path.extname(favicon));
+        icon = `<link rel="icon" type="${type}" href="data:${type};base64,${fs.readFileSync(file).toString('base64')}">`;
+      }
+    } catch {}
+    if (!icon) {
+      const faviconUrl = new URL(favicon.split('/').map(encodeURIComponent).join('/'), url);
+      faviconUrl.search = url.search;
+      icon = `<link rel="icon" href="${escapeXml(faviconUrl.href)}">`;
+    }
+  }
   const src = JSON.stringify(url.href).replace(/</g, '\\u003c');
   return renderPreviewShareDocument(meta, 'body{margin:0}iframe{display:block;width:100%;height:100vh;border:0}',
     `<iframe id="site" title="角色頁" sandbox="allow-scripts allow-popups" referrerpolicy="no-referrer"></iframe>
