@@ -5701,6 +5701,15 @@ function renderSharedMediaPreview(preview, meta, url) {
   `, content);
 }
 
+// 項目沒有記錄分頁圖示時，從網站的 data.js 找出設定的圖示路徑
+function ockitFaviconFromData(collection, item) {
+  try {
+    const text = fs.readFileSync(path.join(collUploadDir(collection, item.id), OCKIT_FOLDER, 'data.js'), 'utf8');
+    const value = (text.match(/"favicon"\s*:\s*"([^"\\]+)"/) || [])[1];
+    if (value && item.ockitSite.paths.includes(value) && /\.(?:ico|png|svg|webp|gif|jpe?g)$/i.test(value)) return value;
+  } catch {}
+  return '';
+}
 function renderSharedOckitSite(cfg, resolved, meta, accessToken) {
   const { item, share } = resolved;
   const origin = normalizeHttpOrigin(item.ockitSite.origin) || getPublicShareOrigin(cfg);
@@ -5708,7 +5717,7 @@ function renderSharedOckitSite(cfg, resolved, meta, accessToken) {
   url.pathname += '/site/' + encodeURIComponent(accessToken || '-') + '/index.html';
   const revision = getOckitRevision(item);
   if (revision) url.searchParams.set('rev', revision);
-  const favicon = item.ockitSite.favicon;
+  const favicon = item.ockitSite.favicon || ockitFaviconFromData(share.collection, item);
   let icon = '';
   if (favicon) {
     // 直接把圖示內嵌成 data URL，瀏覽器不必再另外下載（避免跨網域、密碼、快取等問題）
