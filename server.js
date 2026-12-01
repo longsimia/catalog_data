@@ -5623,6 +5623,7 @@ function renderPreviewShareDocument(meta, styles, content, headExtra = '') {
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>${escapeMetaContent(meta.pageTitle || meta.title || '公開閱覽')}</title>
   ${renderPreviewShareMetaTags(meta)}
+  ${headExtra}
   <style>${styles}</style>
 </head>
 <body>${content}${getNoContextMenuScript()}</body>
@@ -5725,7 +5726,8 @@ function renderSharedOckitSite(cfg, resolved, meta, accessToken) {
       const file = path.join(collUploadDir(share.collection, item.id), OCKIT_FOLDER, ockitRelativePath(favicon));
       const stat = fs.statSync(file, { throwIfNoEntry: false });
       if (stat && stat.isFile() && stat.size <= 256 * 1024) {
-        const type = getPreviewMediaMimeType(path.extname(favicon));
+        const ext = path.extname(favicon).toLowerCase();
+        const type = ext === '.ico' ? 'image/x-icon' : getPreviewMediaMimeType(ext);
         icon = `<link rel="icon" type="${type}" href="data:${type};base64,${fs.readFileSync(file).toString('base64')}">`;
       }
     } catch {}
@@ -5738,7 +5740,7 @@ function renderSharedOckitSite(cfg, resolved, meta, accessToken) {
   const src = JSON.stringify(url.href).replace(/</g, '\\u003c');
   return renderPreviewShareDocument(meta, 'body{margin:0}iframe{display:block;width:100%;height:100vh;border:0}',
     `<iframe id="site" title="角色頁" sandbox="allow-scripts allow-popups" referrerpolicy="no-referrer"></iframe>
-    <script>document.getElementById('site').src = ${src} + location.hash;</script>`, `<!-- favicon: ${escapeXml(favicon || '(none)')} -->` + icon);
+    <script>document.getElementById('site').src = ${src} + location.hash;</script>`, icon);
 }
 
 async function sendResolvedPreview(res, item, preview, previewIndex, options = {}) {
