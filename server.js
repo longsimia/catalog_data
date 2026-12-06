@@ -5098,16 +5098,27 @@ app.get('/api/items/:id/download', auth, (req, res) => {
   return res.json({ url: '' });
 });
 
+function isDownloadGridMedia(key) {
+  const ext = getExt(key);
+  return Boolean(PREVIEWABLE_MEDIA_MIME[ext]) || ['.avif', '.bmp', '.ico'].includes(ext);
+}
+
 function buildDownloadListData(item, collection, mode = 'scenario') {
-  const files = getDownloadableFilesForItem(item, mode).map(file => ({
-    index: file.index,
-    name: path.posix.basename(String(file.relativePath || file.name || path.basename(file.key || 'download')).replace(/\\/g, '/')),
-    relativePath: file.relativePath || file.name,
-    url: withCollection(`/api/download/${item.id}/files/${file.index}`, collection),
-    key: file.key || '',
-    mediaUrl: file.key ? withCollection(`/uploads/${file.key}`, collection) : '',
-    thumbUrl: file.key && isThumbEligibleImageKey(file.key) ? getThumbUrl(file.key) : ''
-  }));
+  const files = getDownloadableFilesForItem(item, mode).map(file => {
+    const downloadPath = `/api/download/${encodeURIComponent(item.id)}/files/${file.index}`;
+    const projectMedia = file.key?.toLowerCase().split('/').includes('ockit-site') && isDownloadGridMedia(file.key);
+    const mediaPath = downloadPath + '?media=1';
+    return {
+      index: file.index,
+      name: path.posix.basename(String(file.relativePath || file.name || path.basename(file.key || 'download')).replace(/\\/g, '/')),
+      relativePath: file.relativePath || file.name,
+      url: withCollection(downloadPath, collection),
+      key: file.key || '',
+      mediaUrl: projectMedia ? withCollection(mediaPath, collection) : file.key ? withCollection(`/uploads/${file.key}`, collection) : '',
+      thumbUrl: isThumbEligibleImageKey(file.key)
+        ? (projectMedia ? withCollection(mediaPath + '&thumb=1', collection) : getThumbUrl(file.key)) : ''
+    };
+  });
   const folderPaths = getDownloadFolderPaths(item);
   if (files.length || folderPaths.length) {
     return {
@@ -5195,7 +5206,7 @@ app.get('/api/lightbox-lists', auth, syncPreviewLoginCookie, (req, res) => {
   }
 });
 
-app.get('/api/items/:id/download-files', auth, (req, res) => {
+app.get('/api/items/:id/download-files', auth, syncPreviewLoginCookie, (req, res) => {
   const collection = getC(req);
   const collectionDenied = ensureCollectionAccessOrNull(collection, req.authUser?.role, readCfg());
   if (collectionDenied) return res.status(403).json(collectionDenied);
@@ -5343,19 +5354,37 @@ app.get('/api/download/:id', auth, (req, res) => {
   return res.status(404).json({ error: '找不到檔案。' });
 });
 
-app.get('/api/download/:id/files/:index', auth, (req, res) => {
+app.get('/api/download/:id/files/:index', (req, res, next) => {
+  if (req.query.media !== '1') return auth(req, res, next);
+  res.setHeader('Cache-Control', 'private, no-store');
+  req.authUser = getPreviewLoginUser(req);
+  if (!req.authUser) return res.sendStatus(401);
+  next();
+}, (req, res, next) => {
   const collection = getC(req);
   const collectionDenied = ensureCollectionAccessOrNull(collection, req.authUser?.role, readCfg());
   if (collectionDenied) return res.status(403).json(collectionDenied);
   if (!hasRolePermission(req.authUser, 'downloadFiles', collection)) return res.status(403).json({ error: '你沒有下載檔案的權限。' });
-  const cat = readCat(collection);
+  const inlineMedia = req.query.media === '1';
+  const cat = readCat(collection, { syncFiles: !inlineMedia });
   const collCfg = getCollectionConfig(collection);
   const item = (cat.items || []).find(i => i.id === req.params.id);
   if (!item) return res.status(404).json({ error: '找不到項目。' });
   if (!canAccessItemByRole(item, req.authUser?.role)) return res.status(403).json({ error: '你沒有權限存取這個項目。' });
-  const files = getDownloadableFilesForItem(item, collCfg.mode);
-  const file = files[Number(req.params.index)];
+  const index = Number(req.params.index);
+  if (!Number.isSafeInteger(index) || index < 0) return res.sendStatus(404);
+  const file = inlineMedia && collCfg.mode !== 'image'
+    ? normalizeDownloadFiles(item)[index]
+    : getDownloadableFilesForItem(item, collCfg.mode).find(entry => entry.index === index);
   if (!file) return res.status(404).json({ error: '找不到檔案。' });
+  if (inlineMedia) {
+    if (!isDownloadGridMedia(file.key)) return res.sendStatus(415);
+    res.setHeader('X-Content-Type-Options', 'nosniff');
+    res.setHeader('Content-Security-Policy', 'sandbox');
+    return sendOckitThumbnail(req, res, file.key).then(sent => {
+      if (!sent) res.sendFile(file.key, { root: UPLOADS, cacheControl: false });
+    }).catch(next);
+  }
   setDownloadHeaders(res, file.name || path.basename(file.abs));
   return res.sendFile(file.abs);
 });
