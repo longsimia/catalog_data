@@ -1060,7 +1060,7 @@ const readCat = (collection = 'scenario', options = {}) => {
     const syncedItem = options.syncFiles === false
       ? item
       : syncStoredItemFiles(item, cfg.key, cfg.mode);
-    const downloadFiles = normalizeDownloadFiles(syncedItem);
+    const downloadFiles = normalizeDownloadEntries(syncedItem);
     const categories = normalizeItemCategories(item);
     return {
       ...normalizeItemSharedFields(syncedItem),
@@ -1069,7 +1069,7 @@ const readCat = (collection = 'scenario', options = {}) => {
       category: categories[0] || '',
       downloadFiles,
       downloadKey: syncedItem.downloadKey || null,
-      downloadName: syncedItem.downloadName || downloadFiles[0]?.name || null,
+      downloadName: syncedItem.downloadName || normalizeDownloadFiles(syncedItem)[0]?.name || null,
       collection: cfg.key
     };
   });
@@ -4509,6 +4509,40 @@ function makeUniqueZipEntryNames(files) {
   });
 }
 
+function buildItemZipEntries(item, files = []) {
+  const entryNames = makeUniqueZipEntryNames(files.map(file => ({
+    relativePath: file.relativePath || file.name
+  })));
+  const directoryNames = [];
+  const seenDirectories = new Set();
+  const addDirectories = (relativePath, includeLeaf = false) => {
+    const normalized = normalizeRelativePath(relativePath, '');
+    if (!normalized) return;
+    const parts = normalized.split('/').filter(Boolean);
+    const end = includeLeaf ? parts.length : Math.max(0, parts.length - 1);
+    for (let index = 1; index <= end; index += 1) {
+      const directoryName = `${parts.slice(0, index).join('/')}/`;
+      if (seenDirectories.has(directoryName)) continue;
+      seenDirectories.add(directoryName);
+      directoryNames.push(directoryName);
+    }
+  };
+
+  getDownloadFolderPaths(item).forEach(relativePath => addDirectories(relativePath, true));
+  entryNames.forEach(relativePath => addDirectories(relativePath, false));
+
+  return [
+    ...directoryNames.map(name => ({ name, isDirectory: true })),
+    ...files.map((file, index) => ({ path: file.abs, name: entryNames[index] }))
+  ];
+}
+
+function itemDownloadRequiresZip(item, files = []) {
+  if (files.length !== 1 || getDownloadFolderPaths(item).length) return true;
+  const relativePath = normalizeRelativePath(files[0]?.relativePath || files[0]?.name || '', 'download.bin');
+  return relativePath.includes('/');
+}
+
 function buildZipBuffer(entries) {
   const localParts = [];
   const centralParts = [];
@@ -5277,34 +5311,26 @@ app.get('/api/download/:id', auth, (req, res) => {
   if (!canAccessItemByRole(item, req.authUser?.role)) return res.status(403).json({ error: '你沒有權限存取這個項目。' });
   if (collCfg.mode === 'image') {
     const files = getImageBundleFiles(item);
-    if (!files.length) return res.status(404).json({ error: '找不到可下載的檔案。' });
-    if (files.length === 1) {
+    const folderPaths = getDownloadFolderPaths(item);
+    if (!files.length && !folderPaths.length) return res.status(404).json({ error: '找不到可下載的檔案。' });
+    if (!itemDownloadRequiresZip(item, files)) {
       setDownloadHeaders(res, files[0].name);
       return res.sendFile(files[0].abs);
     }
     const zipBase = sanitizeDownloadName(String(item.title || item.subtitle || 'media').replace(/\.zip$/i, ''), 'media');
-    const entryNames = makeUniqueZipEntryNames(files.map(file => ({ originalname: file.name })));
-    const zipBuffer = buildZipBuffer(files.map((file, idx) => ({ path: file.abs, name: entryNames[idx] })));
+    const zipBuffer = buildZipBuffer(buildItemZipEntries(item, files));
     setDownloadHeaders(res, `${zipBase}.zip`);
     return res.end(zipBuffer);
   }
   const files = getDownloadableFilesForItem(item, collCfg.mode);
   const folderPaths = getDownloadFolderPaths(item);
   if (files.length || folderPaths.length) {
-    if (files.length === 1 && !folderPaths.length) {
+    if (!itemDownloadRequiresZip(item, files)) {
       setDownloadHeaders(res, files[0].name);
       return res.sendFile(files[0].abs);
     }
     const zipBase = sanitizeDownloadName(String(item.downloadName || item.title || item.subtitle || 'download').replace(/\.zip$/i, ''), 'download');
-    const entryNames = makeUniqueZipEntryNames(files.map(file => ({ relativePath: file.relativePath || file.name })));
-    const zipEntries = [
-      ...folderPaths
-        .map(relativePath => normalizeRelativePath(relativePath, ''))
-        .filter(Boolean)
-        .map(relativePath => ({ name: `${relativePath.replace(/\\/g, '/').replace(/\/+$/g, '')}/`, isDirectory: true })),
-      ...files.map((file, idx) => ({ path: file.abs, name: entryNames[idx] }))
-    ];
-    const zipBuffer = buildZipBuffer(zipEntries);
+    const zipBuffer = buildZipBuffer(buildItemZipEntries(item, files));
     setDownloadHeaders(res, `${zipBase}.zip`);
     return res.end(zipBuffer);
   }
@@ -7022,7 +7048,7 @@ app.post('/api/upload/:itemId', auth,
         createdAt:   new Date().toISOString()
       };
 
-      const derivedImageKeys = [...previewKeys, ...download.downloadFiles.map(file => file.key)];
+      const derivedImageKeys = [...previewKeys, ...normalizeDownloadFiles({ downloadFiles: download.downloadFiles }).map(file => file.key)];
       await ensureThumbsForKeys(derivedImageKeys, { collection });
       enqueueLightboxPreviewsForKeys(derivedImageKeys, { collection });
 
@@ -7342,7 +7368,7 @@ app.post('/api/items/:id/file', auth, upload.fields([
     it.downloadFiles = download.downloadFiles;
     it.downloadUrl = null;
 
-    const derivedImageKeys = download.downloadFiles.map(file => file.key);
+    const derivedImageKeys = normalizeDownloadFiles({ downloadFiles: download.downloadFiles }).map(file => file.key);
     await ensureThumbsForKeys(derivedImageKeys, { collection });
     enqueueLightboxPreviewsForKeys(derivedImageKeys, { collection });
 
