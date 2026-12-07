@@ -510,7 +510,7 @@ textarea.fc{min-height:144px;resize:none;overflow:hidden}
 .pt{aspect-ratio:1;object-fit:cover;border-radius:3px;border:1px solid var(--border);width:100%}
 .pt-audio{aspect-ratio:1;border-radius:3px;border:1px solid var(--border);width:100%;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:.4rem;padding:.6rem;background:linear-gradient(180deg,color-mix(in srgb,var(--panel) 82%, transparent),color-mix(in srgb,var(--bg2) 94%, transparent));color:var(--gold);text-align:center}
 .pt-audio .ico{width:1.15rem;height:1.15rem}
-.pt-audio span{font-size:.68rem;color:var(--muted);line-height:1.35;max-width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.pt-audio>.file-name{font-size:.68rem;color:var(--muted);line-height:1.35;max-width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 
 /* Tag chips */
 .tw{display:flex;flex-wrap:wrap;gap:.28rem;background:var(--bg2);border:1px solid var(--border);
@@ -896,7 +896,7 @@ html[data-theme="dark"] .cover-perm-badge .perm-badge.admin{background:rgba(54,4
 .preview-card-media.video{padding:0;background:#000;overflow:hidden}
 .preview-card-media.video video{width:100%;height:100%;object-fit:cover;display:block}
 .preview-card-media .ico{width:1.35rem;height:1.35rem}
-.preview-card-media span{display:block;font-size:.62rem;line-height:1.35;color:var(--muted);max-width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.preview-card-media>.file-name{font-size:.62rem;line-height:1.35;color:var(--muted);max-width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .preview-card-name{margin-top:2px;font-size:.62rem;line-height:1.35;color:var(--muted);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .preview-card-wrap{position:relative}
 .preview-card-share{position:absolute;top:6px;right:6px;z-index:2;width:21px;height:21px;background:transparent;backdrop-filter:none}
@@ -910,8 +910,10 @@ html[data-theme="dark"] .cover-perm-badge .perm-badge.admin{background:rgba(54,4
 .preview-entry.folder{cursor:pointer}
 .preview-entry .meta{display:flex;align-items:center;gap:.45rem;min-width:0;flex:1}
 .preview-entry .name{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-.file-name{display:inline-flex;align-items:baseline;gap:0;min-width:0;max-width:100%;overflow:hidden;white-space:nowrap}
-.file-name .name-base{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;flex:1 1 auto}
+.file-name{vertical-align:bottom;display:inline-flex;align-items:baseline;gap:0;min-width:0;max-width:100%;overflow:hidden;white-space:nowrap}
+.file-name .name-base{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.file-name .name-tail{min-width:0;display:flex;justify-content:flex-end;overflow:hidden}
+.file-name .name-tail>bdi{flex:none}
 .file-name .name-ext,.file-name .name-size{flex:0 0 auto;white-space:nowrap}
 .preview-entry .arr{display:inline-flex;align-items:center;justify-content:center;width:1rem;height:1rem;flex:0 0 auto;transition:transform .2s ease}
 .preview-entry.open .arr{transform:rotate(90deg)}
@@ -3814,14 +3816,14 @@ function renderPreviewThumbFromFile(file) {
   const kind = getMediaKindFromFile(file);
   const src = getCachedLocalThumbUrl(file) || getCachedLocalMediaUrl(file) || getOrCreateLocalMediaUrl(file);
   if (kind === 'video') return `<video class="pt" src="${esc(src)}" muted playsinline preload="metadata" title="${esc(name)}"></video>`;
-  if (kind === 'audio') return `<div class="pt-audio" title="${esc(name)}">${icon('audio')}<span>${esc(name)}</span></div>`;
+  if (kind === 'audio') return `<div class="pt-audio" title="${esc(name)}">${icon('audio')}${renderFileNameLabel(name)}</div>`;
   return `<img class="pt" src="${esc(src)}" title="${esc(name)}">`;
 }
 function renderPreviewThumbFromEntry(item) {
   const label = item?.kind === 'new' ? item?.file?.name : item?.value;
   const kind = item?.kind === 'new' ? getMediaKindFromFile(item?.file) : getMediaKindFromName(item?.src || item?.value || '');
   if (kind === 'video') return `<video class="pt" src="${esc(item.src)}" muted playsinline preload="metadata" title="${esc(label || '')}"></video>`;
-  if (kind === 'audio') return `<div class="pt-audio" title="${esc(label || '')}">${icon('audio')}<span>${esc(label || '音訊')}</span></div>`;
+  if (kind === 'audio') return `<div class="pt-audio" title="${esc(label || '')}">${icon('audio')}${renderFileNameLabel(label || '音訊')}</div>`;
   const displaySrc = item?.thumbSrc || item?.src || '';
   return `<img class="pt" src="${esc(displaySrc)}" title="${esc(label || '')}"${imgThumbFallbackAttrs(displaySrc, item?.src || '')}>`;
 }
@@ -6090,11 +6092,18 @@ function splitDisplayFileName(label) {
   }
   return { base: safeLabel, ext: '' };
 }
+const fileNameSegmenter = typeof Intl.Segmenter === 'function' ? new Intl.Segmenter() : null;
 function renderFileNameLabel(label, size = 0) {
   const safeLabel = String(label || '未命名附件');
   const { base, ext } = splitDisplayFileName(safeLabel);
+  const chars = fileNameSegmenter
+    ? Array.from(fileNameSegmenter.segment(base), part => part.segment)
+    : Array.from(base);
+  const middle = Math.ceil(chars.length / 2);
+  const head = chars.slice(0, middle).join('');
+  const tail = chars.slice(middle).join('');
   const sizeText = size ? ` (${fmtSz(size)})` : '';
-  return `<span class="name file-name" title="${esc(safeLabel)}"><span class="name-base">${esc(base)}</span>${ext ? `<span class="name-ext">${esc(ext)}</span>` : ''}${sizeText ? `<span class="name-size">${esc(sizeText)}</span>` : ''}</span>`;
+  return `<span class="name file-name" title="${esc(safeLabel)}"><span class="name-base">${esc(head)}</span><span class="name-tail"><bdi>${esc(tail)}</bdi></span>${ext ? `<span class="name-ext">${esc(ext)}</span>` : ''}${sizeText ? `<span class="name-size">${esc(sizeText)}</span>` : ''}</span>`;
 }
 function renderPreviewTreeNodes(node, mode = 'preview') {
   const folderHtml = Array.from(node.folders.values()).map(folder => {
@@ -6133,8 +6142,8 @@ function renderPreviewGridThumb(file, label) {
     return `<img class="preview-card-thumb" src="${esc(src)}" alt="${esc(label)}" loading="lazy"${imgThumbFallbackAttrs(src, fullSrc)}>`;
   }
   if (kind === 'video' && src) return `<div class="preview-card-media video"><video src="${esc(src)}" muted playsinline preload="metadata" aria-label="${esc(label)}"></video></div>`;
-  if (kind === 'audio') return `<div class="preview-card-media">${icon('audio')}<span>${esc(label)}</span></div>`;
-  return `<div class="preview-card-media">${icon(getPreviewTreeIconName(file))}<span>${esc(label)}</span></div>`;
+  if (kind === 'audio') return `<div class="preview-card-media">${icon('audio')}${renderFileNameLabel(label)}</div>`;
+  return `<div class="preview-card-media">${icon(getPreviewTreeIconName(file))}${renderFileNameLabel(label)}</div>`;
 }
 function renderPreviewFileGrid(files, mode = 'preview') {
   const list = Array.isArray(files) ? files : [];
@@ -6145,13 +6154,13 @@ function renderPreviewFileGrid(files, mode = 'preview') {
     if (mode === 'download') {
       return `<button class="preview-card" type="button" onclick="downloadModalFile(${fileIndex})" title="${esc(label)}" aria-label="${esc(label)}">
         ${renderPreviewGridThumb(file, label)}
-        <div class="preview-card-name" title="${esc(label)}">${esc(label)}</div>
+        <div class="preview-card-name">${renderFileNameLabel(label)}</div>
       </button>`;
     }
     return `<div class="preview-card-wrap">
       <a class="preview-card" href="${esc(getPreviewCardHref(file, mode))}" target="_blank" rel="noopener" title="${esc(label)}" aria-label="${esc(label)}">
         ${renderPreviewGridThumb(file, label)}
-        <div class="preview-card-name" title="${esc(label)}">${esc(label)}</div>
+        <div class="preview-card-name">${renderFileNameLabel(label)}</div>
       </a>
       ${canCreatePreviewShare ? `<button class="ib preview-card-share" type="button" onclick="sharePreviewFile(${fileIndex})" title="公開線上閱覽" aria-label="公開線上閱覽">${icon('share')}</button>` : ''}
     </div>`;
@@ -8321,7 +8330,7 @@ function renderUpPickPrevTileHtml(file, i, used = false) {
   const key = getUploadPrevKey(file);
   return `<div data-up-prev-key="${esc(key)}" style="cursor:pointer;opacity:${used ? .4 : 1}" onclick="pickUpPrev(${i})" title="${esc(file.name)}">
       <img src="${esc(getCachedLocalThumbUrl(file) || getCachedLocalMediaUrl(file) || getOrCreateLocalMediaUrl(file))}" style="width:100%;aspect-ratio:1;object-fit:cover;border-radius:4px;border:1px solid var(--border)">
-      <div style="font-size:.62rem;color:var(--muted);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;margin-top:2px">${used ? '✓ 已加入' : esc(file.name)}</div>
+      <div class="preview-card-name">${used ? '✓ 已加入' : renderFileNameLabel(file.name)}</div>
     </div>`;
 }
 function syncUpPickPrevTileState(file) {
@@ -8385,7 +8394,7 @@ async function renderEditPickPrevPanel() {
       const used = usedKeys.has(uid);
       return `<div style="cursor:pointer;opacity:${used ? .4 : 1}" onclick="pickEditPrev(${i})" title="${esc(name)}">
         <img src="${esc(src)}" style="width:100%;aspect-ratio:1;object-fit:cover;border-radius:4px;border:1px solid var(--border)"${imgThumbFallbackAttrs(src, fullSrc)}>
-        <div style="font-size:.62rem;color:var(--muted);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;margin-top:2px">${used ? '✓ 已加入' : esc(name)}</div>
+        <div class="preview-card-name">${used ? '✓ 已加入' : renderFileNameLabel(name)}</div>
       </div>`;
     }).join('')}
   </div>`;
@@ -8828,7 +8837,7 @@ function renderEditDownloadFileRow(view) {
   return `<div class="${classes}" draggable="true" data-entry-index="${view.index}"
     ondragstart="editFileDragStart(event,${view.index})" ondragover="editFileDragOver(event)"
     ondrop="editFileDrop(event,${view.index})" ondragend="editFileDragEnd(event)">
-    <div class="meta"><span class="dh" title="拖曳排序">${icon('grip')}</span>${icon('file')}<span class="name">${esc(view.leafName)}${view.entry?.size ? ` (${fmtSz(view.entry.size)})` : ''}<span class="sub">${esc(view.relativePath)}</span></span></div>
+    <div class="meta"><span class="dh" title="拖曳排序">${icon('grip')}</span>${icon('file')}<span class="name">${renderFileNameLabel(view.leafName, view.entry?.size)}<span class="sub">${renderFileNameLabel(view.relativePath)}</span></span></div>
     <button class="ib del" type="button" onclick="removeEditFileAt(${view.index})" title="刪除附件">${icon('trash')}</button>
   </div>`;
 }
@@ -8850,7 +8859,7 @@ function renderUploadFilePicked() {
   box.innerHTML = groups.map((group, i) => `<div class="file-picked${S.fileJustMovedKey === group.key ? ' moved' : ''}${S.fileDragOverIdx === i && S.fileDragOverPos === 'before' ? ' drop-before' : ''}${S.fileDragOverIdx === i && S.fileDragOverPos === 'after' ? ' drop-after' : ''}" draggable="true" data-i="${i}"
     ondragstart="uploadFileDragStart(event,${i})" ondragover="uploadFileDragOver(event)"
     ondrop="uploadFileDrop(event,${i})" ondragend="uploadFileDragEnd(event)">
-    <div class="meta"><span class="dh" title="拖曳排序">${icon('grip')}</span>${icon(group.kind === 'folder' ? 'folder' : 'file')}<span class="name">${esc(group.label)}${group.size ? ` (${fmtSz(group.size)})` : ''}${group.kind === 'folder' ? ` ・ ${group.count} 個項目` : ''}</span></div>
+    <div class="meta"><span class="dh" title="拖曳排序">${icon('grip')}</span>${icon(group.kind === 'folder' ? 'folder' : 'file')}<span class="name">${group.kind === 'folder' ? esc(group.label) : renderFileNameLabel(group.label, group.size)}${group.kind === 'folder' ? ` ・ ${group.count} 個項目` : ''}</span></div>
     <button class="ib del" type="button" onclick="removeUploadFileAt(${group.start},${group.count})" title="${group.kind === 'folder' ? '移除整個資料夾' : '刪除此檔'}">${icon('trash')}</button>
   </div>`).join('');
   const hasFolder = groups.some(group => group.kind === 'folder');
@@ -8869,7 +8878,7 @@ function renderUploadFileRow(view) {
   return `<div class="${classes}" draggable="true" data-file-index="${view.index}"
     ondragstart="uploadFileDragStart(event,${view.index})" ondragover="uploadFileDragOver(event)"
     ondrop="uploadFileDrop(event,${view.index})" ondragend="uploadFileDragEnd(event)">
-    <div class="meta"><span class="dh" title="拖曳排序">${icon('grip')}</span>${icon('file')}<span class="name">${esc(view.leafName)}${view.file?.size ? ` (${fmtSz(view.file.size)})` : ''}<span class="sub">${esc(view.relativePath)}</span></span></div>
+    <div class="meta"><span class="dh" title="拖曳排序">${icon('grip')}</span>${icon('file')}<span class="name">${renderFileNameLabel(view.leafName, view.file?.size)}<span class="sub">${renderFileNameLabel(view.relativePath)}</span></span></div>
     <button class="ib del" type="button" onclick="removeUploadFileAt(${view.index})" title="刪除附件">${icon('trash')}</button>
   </div>`;
 }
@@ -8913,7 +8922,7 @@ function renderEditFilePicked() {
     return `<div class="file-picked${S.eFileJustMovedKey === group.key ? ' moved' : ''}${S.eFileDragOverIdx === i && S.eFileDragOverPos === 'before' ? ' drop-before' : ''}${S.eFileDragOverIdx === i && S.eFileDragOverPos === 'after' ? ' drop-after' : ''}" draggable="true" data-i="${i}"
       ondragstart="editFileDragStart(event,${i})" ondragover="editFileDragOver(event)"
       ondrop="editFileDrop(event,${i})" ondragend="editFileDragEnd(event)">
-      <div class="meta"><span class="dh" title="拖曳排序">${icon('grip')}</span>${icon(group.kind === 'folder' ? 'folder' : 'file')}<span class="name">${esc(group.label || '未命名附件')}${group.size ? ` (${fmtSz(group.size)})` : ''}${group.kind === 'folder' ? ` ・ ${group.count} 個項目` : ''}</span></div>
+      <div class="meta"><span class="dh" title="拖曳排序">${icon('grip')}</span>${icon(group.kind === 'folder' ? 'folder' : 'file')}<span class="name">${group.kind === 'folder' ? esc(group.label || '未命名附件') : renderFileNameLabel(group.label || '未命名附件', group.size)}${group.kind === 'folder' ? ` ・ ${group.count} 個項目` : ''}</span></div>
       <button class="ib del" type="button" onclick="removeEditFileAt(${group.start},${group.count})" title="${group.kind === 'folder' ? '移除整個資料夾' : '刪除此檔'}">${icon('trash')}</button>
     </div>`;
   }).join('');
@@ -8933,7 +8942,7 @@ function renderEditDownloadFileRow(view) {
   return `<div class="${classes}" draggable="true" data-entry-index="${view.index}"
     ondragstart="editFileDragStart(event,${view.index})" ondragover="editFileDragOver(event)"
     ondrop="editFileDrop(event,${view.index})" ondragend="editFileDragEnd(event)">
-    <div class="meta"><span class="dh" title="拖曳排序">${icon('grip')}</span>${icon('file')}<span class="name">${esc(view.leafName)}${view.entry?.size ? ` (${fmtSz(view.entry.size)})` : ''}<span class="sub">${esc(view.relativePath)}</span></span></div>
+    <div class="meta"><span class="dh" title="拖曳排序">${icon('grip')}</span>${icon('file')}<span class="name">${renderFileNameLabel(view.leafName, view.entry?.size)}<span class="sub">${renderFileNameLabel(view.relativePath)}</span></span></div>
     <button class="ib del" type="button" onclick="removeEditFileAt(${view.index})" title="刪除附件">${icon('trash')}</button>
   </div>`;
 }
@@ -8982,7 +8991,7 @@ function renderUploadAttachmentFileNode(fileNode) {
     <div class="${classes.join(' ')}${before}${after}" draggable="true" data-file-index="${fileNode.treeIndex}"
       ondragstart="uploadFileDragStart(event,${fileNode.treeIndex})" ondragover="uploadFileDragOver(event)"
       ondrop="uploadFileDrop(event,${fileNode.treeIndex})" ondragend="uploadFileDragEnd(event)">
-      <div class="meta"><span class="grip" title="拖曳排序">${icon('grip')}</span><span class="ico" aria-hidden="true">${icon('file')}</span><span class="name">${esc(fileNode.treeName)}${file?.size ? ` (${fmtSz(file.size)})` : ''}<span class="path">${esc(fileNode.treePath)}</span></span></div>
+      <div class="meta"><span class="grip" title="拖曳排序">${icon('grip')}</span><span class="ico" aria-hidden="true">${icon('file')}</span><span class="name">${renderFileNameLabel(fileNode.treeName, file?.size)}<span class="path">${renderFileNameLabel(fileNode.treePath)}</span></span></div>
       <div class="actions"><button class="ib del" type="button" onclick="removeUploadFileAt(${fileNode.treeIndex})" title="刪除附件">${icon('trash')}</button></div>
     </div>
   </div>`;
@@ -8996,7 +9005,7 @@ function renderEditAttachmentFileNode(fileNode) {
     <div class="${classes.join(' ')}${before}${after}" draggable="true" data-entry-index="${fileNode.treeIndex}"
       ondragstart="editFileDragStart(event,${fileNode.treeIndex})" ondragover="editFileDragOver(event)"
       ondrop="editFileDrop(event,${fileNode.treeIndex})" ondragend="editFileDragEnd(event)">
-      <div class="meta"><span class="grip" title="拖曳排序">${icon('grip')}</span><span class="ico" aria-hidden="true">${icon('file')}</span><span class="name">${esc(fileNode.treeName)}${entry?.size ? ` (${fmtSz(entry.size)})` : ''}<span class="path">${esc(fileNode.treePath)}</span></span></div>
+      <div class="meta"><span class="grip" title="拖曳排序">${icon('grip')}</span><span class="ico" aria-hidden="true">${icon('file')}</span><span class="name">${renderFileNameLabel(fileNode.treeName, entry?.size)}<span class="path">${renderFileNameLabel(fileNode.treePath)}</span></span></div>
       <div class="actions"><button class="ib del" type="button" onclick="removeEditFileAt(${fileNode.treeIndex})" title="刪除附件">${icon('trash')}</button></div>
     </div>
   </div>`;
