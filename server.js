@@ -1586,6 +1586,17 @@ function canReadStoredAsset(req, sourceKey) {
   if (!item) return false;
   const catalogImage = item.coverKey === key || (Array.isArray(item.previewKeys) && item.previewKeys.includes(key));
   const ext = getExt(key);
+  // Project assets are normally isolated from the catalog's static upload routes.
+  // Only registered images may be used by the attachment preview picker, and
+  // only images explicitly selected as catalog previews follow the public cover policy.
+  if (parts.some(part => part.toLowerCase() === 'ockit-site')) {
+    if (!(THUMB_IMAGE_EXTS.has(ext) || ext === '.svg' || ext === '.avif')) return false;
+    if (!(Array.isArray(item.downloadFiles) && item.downloadFiles.some(file => file?.key === key))) return false;
+    if (catalogImage) return true;
+    const user = getPreviewLoginUser(req);
+    return !!user && canAccessCollectionByRole(collection, user.role) &&
+      canAccessItemByRole(item, user.role) && hasRolePermission(user, 'editItemInfo', collection);
+  }
   if (catalogImage && (THUMB_IMAGE_EXTS.has(ext) || ext === '.svg' || ext === '.avif')) return true;
   if (catalogImage && canAccessCollectionByRole(collection, 'public') && canAccessItemByRole(item, 'public')) return true;
   const user = getPreviewLoginUser(req);
@@ -4765,7 +4776,7 @@ app.use('/uploads',
     const relativePath = decodeURIComponent(req.path);
     const segments = relativePath.toLowerCase().split('/');
     const editorPath = path.resolve(UPLOADS, '.' + relativePath);
-    if (!canReadStoredAsset(req, relativePath) || segments.includes('ockit-site') || (segments.at(-1) === 'editor.html' &&
+    if (!canReadStoredAsset(req, relativePath) || (segments.at(-1) === 'editor.html' &&
         isSubPath(editorPath, UPLOADS) && fs.existsSync(editorPath) &&
         isOckitEditor({ type: 'html-file', filename: 'editor.html', text: readTextFile(editorPath).text })) ||
         path.basename(relativePath).toLowerCase().startsWith('dl.')) {
@@ -4779,7 +4790,6 @@ app.use('/uploads',
 );
 app.get('/thumbs/*', async (req, res) => {
   res.setHeader('Cache-Control', 'private, no-store');
-  if (req.params[0].toLowerCase().split('/').includes('ockit-site')) return res.sendStatus(404);
   const sourceKey = resolveThumbSourceFromRequestPath(req.params[0] || '');
   if (!sourceKey || path.basename(sourceKey).toLowerCase().startsWith('dl.') || !canReadStoredAsset(req, sourceKey)) {
     return res.status(404).end();
@@ -4794,7 +4804,6 @@ app.get('/thumbs/*', async (req, res) => {
 
 app.get('/lightbox-previews/*', async (req, res) => {
   res.setHeader('Cache-Control', 'private, no-store');
-  if (req.params[0].toLowerCase().split('/').includes('ockit-site')) return res.sendStatus(404);
   const sourceKey = resolveLightboxPreviewSourceFromRequestPath(req.params[0] || '');
   if (!sourceKey || path.basename(sourceKey).toLowerCase().startsWith('dl.') || !canReadStoredAsset(req, sourceKey)) {
     return res.status(404).end();
