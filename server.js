@@ -13,6 +13,7 @@ const sharp   = require('sharp');
 const iconv   = require('iconv-lite');
 const WordExtractor = require('word-extractor');
 const TxtFormat = require('./src/txt-format');
+const { parseProjectData, reconcilePreviewReferences } = require('./src/ockit-preview-refs');
 
 const app      = express();
 const PORT     = process.env.PORT || 3000;
@@ -6041,6 +6042,24 @@ function ockitProjectFiles(item) {
   return files;
 }
 
+function readOckitPreviewData(dir) {
+  const file = path.join(dir, 'data.js');
+  try {
+    // A large or custom data.js must not prevent an otherwise valid save.
+    if (fs.statSync(file).size > 32 * 1024 * 1024) return null;
+    return parseProjectData(fs.readFileSync(file, 'utf8'));
+  } catch { return null; }
+}
+
+function discardOckitImageCaches(dir, name) {
+  if (!isThumbEligibleImageKey(name)) return;
+  const parent = path.posix.dirname(name);
+  const basename = path.posix.basename(name) + '.webp';
+  for (const cache of ['.thumbs', '.previews']) {
+    fs.rmSync(resolveUploadTargetPath(dir, path.posix.join(parent, cache, basename)), { force: true });
+  }
+}
+
 app.get('/api/items/:id/ockit-site', auth, ockitProject, (req, res) => {
   const { item } = req.ockitProject;
   const files = ockitProjectFiles(item);
@@ -6103,6 +6122,7 @@ app.put('/api/items/:id/ockit-site', auth, ockitProject, ockitUpload, ockitProje
     for (const name of item.ockitSite?.paths || []) {
       if (!nextPaths.has(name)) {
         fs.rmSync(resolveUploadTargetPath(next, ockitRelativePath(name)), { force: true });
+        discardOckitImageCaches(next, name);
       }
     }
     for (const name of paths) {
@@ -6115,6 +6135,21 @@ app.put('/api/items/:id/ockit-site', auth, ockitProject, ockitUpload, ockitProje
       const target = resolveUploadTargetPath(next, name);
       fs.mkdirSync(path.dirname(target), { recursive: true });
       fs.copyFileSync(source, target);
+      discardOckitImageCaches(next, name);
+    }
+    // Covers and preview images reference the actual project attachment key.
+    // Update removed paths from the old/new data.js before the atomic swap,
+    // so a replacement and its catalog references are committed together.
+    const prefix = buildStoredKey(collection, item.id, OCKIT_FOLDER + '/');
+    const projectPreviewKeys = [item.coverKey, ...(Array.isArray(item.previewKeys) ? item.previewKeys : [])]
+      .filter(key => typeof key === 'string' && key.startsWith(prefix));
+    if (projectPreviewKeys.length) {
+      const isPresent = name => nextPaths.has(name) && fs.existsSync(resolveUploadTargetPath(next, name));
+      if (projectPreviewKeys.some(key => !isPresent(key.slice(prefix.length)))) {
+        const presentPaths = new Set(paths.filter(isPresent));
+        reconcilePreviewReferences(item, prefix, new Set(item.ockitSite?.paths || []), presentPaths,
+          readOckitPreviewData(destination), readOckitPreviewData(next));
+      }
     }
     fs.mkdirSync(path.dirname(destination), { recursive: true });
     if (fs.existsSync(destination)) {

@@ -923,6 +923,11 @@ html[data-theme="dark"] .cover-perm-badge .perm-badge.admin{background:rgba(54,4
 .preview-entry-main{flex:1}
 .preview-entry-share{flex:0 0 auto;align-self:center}
 .preview-children{display:grid;gap:.35rem;padding-left:1.15rem;border-left:1px solid var(--border);margin-left:.5rem;min-width:0}
+.pick-prev-panel{display:grid;gap:.45rem;margin-top:.4rem;padding:.5rem;background:var(--bg2);border:1px solid var(--border);border-radius:var(--r);min-width:0}
+.pick-prev-panel .preview-children{padding-left:.65rem}
+.pick-prev-panel[hidden]{display:none}
+.pick-prev-card.is-used{opacity:.4}
+.pick-prev-empty{padding:.35rem 0;color:var(--muted);font-size:.75rem}
 .preview-item{display:flex;align-items:center;justify-content:space-between;gap:.6rem;padding:.55rem .7rem;border:1px solid var(--border);border-radius:var(--r);background:var(--card);text-decoration:none;color:inherit;transition:transform .18s var(--ease),border-color .18s var(--ease),box-shadow .18s var(--ease),background .18s var(--ease);min-width:0;max-width:100%}
 .preview-item:hover{transform:translateY(-1px);border-color:var(--gold);box-shadow:var(--toast-shadow);background:var(--bg2)}
 .preview-item-btn{width:100%;font-family:inherit;text-align:left;cursor:pointer}
@@ -1419,8 +1424,8 @@ footer{text-align:center;padding:1.8rem 1rem;font-size:.78rem;
         <p id="u-preview-hint"><span>點擊</span>或拖曳上傳圖片 / 音訊 / 影片<br>（可多張；會自動將最左項作為封面）</p>
       </div>
       <input type="file" id="fi-p" accept="image/*,audio/*,video/*" multiple style="display:none" onchange="onPrev(this.files)">
-      <button type="button" class="btn btn-out" style="margin-top:.35rem;width:100%" onclick="openUpPickPrev()">從附件挑選預覽圖</button>
-      <div id="up-pick-prev-panel"></div>
+      <button id="up-pick-prev-toggle" type="button" class="btn btn-out" style="margin-top:.35rem;width:100%" onclick="openUpPickPrev()" aria-expanded="false" aria-controls="up-pick-prev-panel">從附件挑選預覽圖</button>
+      <div id="up-pick-prev-panel" class="pick-prev-panel" hidden></div>
       <div class="pg" id="pg"></div>
 
       <div id="u-file-wrap">
@@ -1664,8 +1669,8 @@ footer{text-align:center;padding:1.8rem 1rem;font-size:.78rem;
       <p id="e-preview-hint"><span>點擊</span>或拖曳圖片 / 音訊 / 影片<br>（可多張；會自動將最左項作為封面）</p>
     </div>
     <input type="file" id="e-fi-p" accept="image/*,audio/*,video/*" multiple style="display:none" onchange="onEditPrev(this.files)">
-    <button type="button" class="btn btn-out" style="margin-top:.35rem;width:100%" onclick="openEditPickPrev()">從附件挑選預覽圖</button>
-    <div id="edit-pick-prev-panel"></div>
+    <button id="edit-pick-prev-toggle" type="button" class="btn btn-out" style="margin-top:.35rem;width:100%" onclick="openEditPickPrev()" aria-expanded="false" aria-controls="edit-pick-prev-panel">從附件挑選預覽圖</button>
+    <div id="edit-pick-prev-panel" class="pick-prev-panel" hidden></div>
     <div class="pg" id="e-pg"></div>
     <div class="fg" style="margin-top:1.45rem" id="e-file-wrap">
       <div class="sh" id="e-file-title">資料檔案</div>
@@ -8308,51 +8313,142 @@ function onPrev(files) {
   renderPrevGrid();
   ensureLocalThumbUrlsInBackground(nextFiles.filter(file => getMediaKindFromFile(file) === 'image'), () => renderPrevGrid());
 }
-async function renderUpPickPrevPanel() {
-  const panel = document.getElementById('up-pick-prev-panel');
-  if (!panel) return;
-  const candidates = S.up.files.filter(f => isImageFile(f.name));
-  if (!candidates.length) { toast('附件中沒有圖片檔案', ''); return; }
-  ensureLocalThumbUrlsInBackground(candidates, () => renderUpPickPrevPanel());
-  const usedKeys = new Set(S.up.prevs.map(file => getUploadPrevKey(file)).filter(Boolean));
-  panel.innerHTML = `<div style="display:grid;grid-template-columns:repeat(auto-fill,minmax(72px,1fr));gap:.35rem;margin-top:.4rem;padding:.5rem;background:var(--bg2);border:1px solid var(--border);border-radius:var(--r)">
-    ${candidates.map((f, i) => renderUpPickPrevTileHtml(f, i, usedKeys.has(getUploadPrevKey(f)))).join('')}
-  </div>`;
-  panel._candidates = candidates;
+function getPickPrevPanel(mode) {
+  return document.getElementById(`${mode}-pick-prev-panel`);
 }
-function openUpPickPrev() {
-  const panel = document.getElementById('up-pick-prev-panel');
-  if (!panel) return;
-  if (panel.innerHTML) { panel.innerHTML = ''; panel._candidates = null; return; }
-  renderUpPickPrevPanel();
+function getPickPrevLocalFile(mode, entry) {
+  return mode === 'up' ? entry : entry.kind === 'new' ? entry.file : null;
 }
-function renderUpPickPrevTileHtml(file, i, used = false) {
-  const key = getUploadPrevKey(file);
-  return `<div data-up-prev-key="${esc(key)}" style="cursor:pointer;opacity:${used ? .4 : 1}" onclick="pickUpPrev(${i})" title="${esc(file.name)}">
-      <img src="${esc(getCachedLocalThumbUrl(file) || getCachedLocalMediaUrl(file) || getOrCreateLocalMediaUrl(file))}" style="width:100%;aspect-ratio:1;object-fit:cover;border-radius:4px;border:1px solid var(--border)">
-      <div class="preview-card-name">${used ? '✓ 已加入' : renderFileNameLabel(file.name)}</div>
+function getPickPrevEntryKey(mode, entry) {
+  return mode === 'up' ? makeUploadFileKey(entry) : entry?.kind === 'existing'
+    ? `existing|key|${entry.key || ''}` : (entry?.tempId || '');
+}
+function getPickPrevUsedKeys(mode) {
+  return new Set((mode === 'up' ? S.up.prevs.map(makeUploadFileKey) : S.ePrevs.map(getEditPrevKey)).filter(Boolean));
+}
+function getPickPrevCandidates(mode) {
+  return (mode === 'up' ? S.up.files : S.eDownloadEntries).filter(entry => {
+    if (isAttachmentFolderEntry(entry)) return false;
+    const name = mode === 'up' ? entry.name : entry.kind === 'existing' ? (entry.name || entry.originalName || entry.key) : entry.file?.name;
+    return isImageFile(name);
+  });
+}
+function renderPickPrevTile(mode, fileNode, usedKeys, localFiles) {
+  const { entry, treeName: name, treeIndex: i } = fileNode;
+  const file = getPickPrevLocalFile(mode, entry);
+  if (file) localFiles.push(file);
+  const fullSrc = file ? getCachedLocalMediaUrl(file) || getOrCreateLocalMediaUrl(file) : cUrl('/uploads/' + entry.key);
+  const src = (file ? getCachedLocalThumbUrl(file) : getExistingThumbSrc(entry.key)) || fullSrc;
+  const used = usedKeys.has(getPickPrevEntryKey(mode, entry));
+  const action = mode === 'up' ? 'pickUpPrev' : 'pickEditPrev';
+  return `<button type="button" class="preview-card pick-prev-card${used ? ' is-used' : ''}" data-pick-index="${i}" onclick="${action}(${i})" title="${esc(name)}" aria-label="${esc(name + (used ? '，已加入' : ''))}">
+    <img class="preview-card-thumb" src="${esc(src)}" alt="${esc(name)}" loading="lazy"${imgThumbFallbackAttrs(src, fullSrc)}>
+    <div class="preview-card-name">${used ? '✓ 已加入' : renderFileNameLabel(name)}</div>
+  </button>`;
+}
+function renderPickPrevTreeNodes(node, mode, openFolders, usedKeys, localFiles) {
+  const grid = node.files.length ? `<div class="preview-grid">${node.files.map(file => renderPickPrevTile(mode, file, usedKeys, localFiles)).join('')}</div>` : '';
+  const folders = Array.from(node.folders.values()).map(folder => {
+    const isOpen = openFolders.has(folder.path);
+    return `<div class="preview-tree-node">
+      <button class="preview-entry folder${isOpen ? ' open' : ''}" type="button" data-pick-folder="${esc(folder.path)}" onclick="togglePickPrevFolder('${mode}',this.dataset.pickFolder,this)" aria-expanded="${isOpen}" title="${esc(folder.name)}">
+        <span class="arr" aria-hidden="true">${icon('chevronRight')}</span>
+        <span class="meta"><span class="folder-ico" aria-hidden="true">${icon('folder')}</span><span class="name">${esc(folder.name)}</span></span>
+      </button>
+      ${isOpen ? `<div class="preview-children">${renderPickPrevTreeNodes(folder, mode, openFolders, usedKeys, localFiles)}</div>` : ''}
     </div>`;
+  }).join('');
+  return grid + folders;
 }
-function syncUpPickPrevTileState(file) {
-  const panel = document.getElementById('up-pick-prev-panel');
-  const key = getUploadPrevKey(file);
-  if (!panel || !key) return;
-  const tile = panel.querySelector(`[data-up-prev-key="${CSS.escape(key)}"]`);
-  if (!tile) return;
-  tile.style.opacity = '.4';
-  const label = tile.querySelector('div:last-child');
-  if (label) label.textContent = '✓ 已加入';
+function syncPickPrevSelection(mode) {
+  const panel = getPickPrevPanel(mode);
+  if (!panel?._open) return;
+  const usedKeys = getPickPrevUsedKeys(mode);
+  panel.querySelectorAll('[data-pick-index]').forEach(tile => {
+    const entry = panel._candidates?.[Number(tile.dataset.pickIndex)];
+    if (!entry) return;
+    const used = usedKeys.has(getPickPrevEntryKey(mode, entry));
+    if (tile.classList.contains('is-used') === used) return;
+    tile.classList.toggle('is-used', used);
+    tile.setAttribute('aria-label', tile.title + (used ? '，已加入' : ''));
+    const label = tile.querySelector('.preview-card-name');
+    if (label) label.innerHTML = used ? '✓ 已加入' : renderFileNameLabel(tile.title);
+  });
 }
+function renderPickPrevPanel(mode) {
+  const panel = getPickPrevPanel(mode);
+  if (!panel?._open) return;
+  const candidates = getPickPrevCandidates(mode);
+  panel._candidates = candidates;
+  panel._openFolders ||= new Set();
+  panel._thumbRequested ||= new WeakSet();
+  const tree = buildAttachmentTree(candidates, mode === 'up' ? getRelativeFilePath : getEntryRelativeFilePath);
+  panel._tree = tree;
+  const localFiles = [];
+  panel.innerHTML = candidates.length
+    ? renderPickPrevTreeNodes(tree, mode, panel._openFolders, getPickPrevUsedKeys(mode), localFiles)
+    : '<div class="pick-prev-empty">附件中沒有圖片檔案</div>';
+  requestPickPrevLocalThumbs(panel, mode, localFiles);
+}
+function requestPickPrevLocalThumbs(panel, mode, localFiles) {
+  // Only request thumbnails for files in expanded folders. A completed task
+  // must not reopen a collapsed panel or reset the user's open folder state.
+  const requested = panel._thumbRequested;
+  const pending = [...new Set(localFiles)].filter(file => !getCachedLocalThumbUrl(file) && !requested.has(file));
+  pending.forEach(file => requested.add(file));
+  ensureLocalThumbUrlsInBackground(pending, () => {
+    if (!panel._open || panel._thumbRequested !== requested) return;
+    panel.querySelectorAll('[data-pick-index]').forEach(tile => {
+      const entry = panel._candidates?.[Number(tile.dataset.pickIndex)];
+      const file = entry && getPickPrevLocalFile(mode, entry);
+      const src = file && getCachedLocalThumbUrl(file);
+      const img = tile.querySelector('img');
+      if (src && img && img.getAttribute('src') !== src) img.src = src;
+    });
+  });
+}
+function togglePickPrevFolder(mode, path, button) {
+  const panel = getPickPrevPanel(mode);
+  if (!panel?._open) return;
+  const folders = panel._openFolders ||= new Set();
+  if (folders.has(path)) folders.delete(path); else folders.add(path);
+  const isOpen = folders.has(path);
+  // Update just this branch; already visible thumbnails in other folders
+  // should not be recreated or downloaded again when a folder is toggled.
+  const folder = String(path).split('/').reduce((node, part) => node?.folders.get(part), panel._tree);
+  if (!button || !folder || !panel.contains(button)) { renderPickPrevPanel(mode); return; }
+  button.classList.toggle('open', isOpen);
+  button.setAttribute('aria-expanded', String(isOpen));
+  if (!isOpen) {
+    if (button.nextElementSibling?.classList.contains('preview-children')) button.nextElementSibling.remove();
+    return;
+  }
+  const localFiles = [];
+  button.insertAdjacentHTML('afterend', `<div class="preview-children">${renderPickPrevTreeNodes(folder, mode, folders, getPickPrevUsedKeys(mode), localFiles)}</div>`);
+  requestPickPrevLocalThumbs(panel, mode, localFiles);
+}
+function togglePickPrevPanel(mode) {
+  const panel = getPickPrevPanel(mode);
+  if (!panel) return;
+  if (!panel._open && !getPickPrevCandidates(mode).length) { toast('附件中沒有圖片檔案', ''); return; }
+  panel._open = !panel._open;
+  panel.hidden = !panel._open;
+  document.getElementById(`${mode}-pick-prev-toggle`)?.setAttribute('aria-expanded', String(panel._open));
+  if (panel._open) renderPickPrevPanel(mode);
+  else { panel.innerHTML = ''; panel._candidates = null; panel._tree = null; }
+}
+function renderUpPickPrevPanel() { renderPickPrevPanel('up'); }
+function openUpPickPrev() { togglePickPrevPanel('up'); }
 function pickUpPrev(i) {
   const panel = document.getElementById('up-pick-prev-panel');
   const file = (panel?._candidates || [])[i];
   if (!file) return;
-  const dup = S.up.prevs.some(f => f.name === file.name && f.size === file.size);
+  const dup = getPickPrevUsedKeys('up').has(getPickPrevEntryKey('up', file));
   if (!dup) {
     S.up.prevs.push(file);
     S.up.attachmentPrevs.add(file);
     appendUploadPrevCard(file);
-    syncUpPickPrevTileState(file);
+    syncPickPrevSelection('up');
   }
   toast(dup ? '已在預覽清單中' : `已加入預覽：${file.name}`, dup ? '' : 'ok');
 }
@@ -8373,45 +8469,20 @@ function onEditPrev(files) {
     renderEditPrevGrid();
   });
 }
-async function renderEditPickPrevPanel() {
-  const panel = document.getElementById('edit-pick-prev-panel');
-  if (!panel) return;
-  const candidates = S.eDownloadEntries.filter(entry => {
-    const name = entry.kind === 'existing' ? (entry.originalName || entry.key || '') : (entry.file?.name || '');
-    return isImageFile(name);
-  });
-  if (!candidates.length) { toast('附件中沒有圖片檔案', ''); return; }
-  ensureLocalThumbUrlsInBackground(candidates.filter(entry => entry.kind === 'new').map(entry => entry.file), () => renderEditPickPrevPanel());
-  const usedKeys = new Set(S.ePrevs.map(item => getEditPrevKey(item)).filter(Boolean));
-  panel.innerHTML = `<div style="display:grid;grid-template-columns:repeat(auto-fill,minmax(72px,1fr));gap:.35rem;margin-top:.4rem;padding:.5rem;background:var(--bg2);border:1px solid var(--border);border-radius:var(--r)">
-    ${candidates.map((entry, i) => {
-      const name = entry.kind === 'existing' ? (entry.originalName || entry.key) : entry.file?.name;
-      const src  = entry.kind === 'existing'
-        ? (getExistingThumbSrc(entry.key) || cUrl('/uploads/' + entry.key))
-        : (getCachedLocalThumbUrl(entry.file) || getCachedLocalMediaUrl(entry.file) || getOrCreateLocalMediaUrl(entry.file));
-      const fullSrc = entry.kind === 'existing' ? cUrl('/uploads/' + entry.key) : '';
-      const uid  = entry.kind === 'existing' ? `existing|key|${entry.key || ''}` : (entry.tempId || '');
-      const used = usedKeys.has(uid);
-      return `<div style="cursor:pointer;opacity:${used ? .4 : 1}" onclick="pickEditPrev(${i})" title="${esc(name)}">
-        <img src="${esc(src)}" style="width:100%;aspect-ratio:1;object-fit:cover;border-radius:4px;border:1px solid var(--border)"${imgThumbFallbackAttrs(src, fullSrc)}>
-        <div class="preview-card-name">${used ? '✓ 已加入' : renderFileNameLabel(name)}</div>
-      </div>`;
-    }).join('')}
-  </div>`;
-  panel._candidates = candidates;
-}
-function openEditPickPrev() {
-  const panel = document.getElementById('edit-pick-prev-panel');
-  if (!panel) return;
-  if (panel.innerHTML) { panel.innerHTML = ''; panel._candidates = null; return; }
-  renderEditPickPrevPanel();
-}
+function renderEditPickPrevPanel() { renderPickPrevPanel('edit'); }
+function openEditPickPrev() { togglePickPrevPanel('edit'); }
 function closePickPreviewPanels() {
-  ['up-pick-prev-panel', 'edit-pick-prev-panel'].forEach(id => {
-    const panel = document.getElementById(id);
+  ['up', 'edit'].forEach(mode => {
+    const panel = getPickPrevPanel(mode);
     if (!panel) return;
+    panel._open = false;
+    panel.hidden = true;
     panel.innerHTML = '';
     panel._candidates = null;
+    panel._tree = null;
+    panel._openFolders = new Set();
+    panel._thumbRequested = new WeakSet();
+    document.getElementById(`${mode}-pick-prev-toggle`)?.setAttribute('aria-expanded', 'false');
   });
 }
 function pickEditPrev(i) {
@@ -8426,7 +8497,7 @@ function pickEditPrev(i) {
       if (previewEntry) S.ePrevs.push(previewEntry);
       renderEditPrevGrid();
     }
-    renderEditPickPrevPanel();
+    syncPickPrevSelection('edit');
     toast(dup ? '已在預覽清單中' : '已加入預覽', dup ? '' : 'ok');
     return;
   }
@@ -8438,7 +8509,7 @@ function pickEditPrev(i) {
     if (previewEntry) S.ePrevs.push(previewEntry);
     renderEditPrevGrid();
   }
-  renderEditPickPrevPanel();
+  syncPickPrevSelection('edit');
   toast(dup ? '已在預覽清單中' : '已加入預覽', dup ? '' : 'ok');
 }
 function onFile(files) {
@@ -8845,6 +8916,7 @@ function renderPrevGrid() {
   const wrap = document.getElementById('pg');
   if (!wrap) return;
   wrap.innerHTML = S.up.prevs.map((file, i) => renderUploadPrevCardHtml(file, i)).join('');
+  syncPickPrevSelection('up');
 }
 function renderUploadFilePicked() {
   const box = document.getElementById('fi-picked');
@@ -9376,6 +9448,7 @@ function renderUploadFilePicked() {
   const box = document.getElementById('fi-picked');
   const info = document.getElementById('fi-info');
   if (!box || !info) return;
+  renderUpPickPrevPanel();
   if (!S.up.files.length) {
     box.innerHTML = '';
     info.textContent = '';
@@ -9391,6 +9464,7 @@ function renderEditFilePicked() {
   const box = document.getElementById('e-fi-picked');
   const info = document.getElementById('e-fi-info');
   if (!box || !info) return;
+  renderEditPickPrevPanel();
   if (!S.eDownloadEntries.length) {
     box.innerHTML = '';
     info.textContent = '目前沒有附件。';
@@ -9586,6 +9660,7 @@ function renderEditPrevGrid() {
       <button class="prev-del" type="button" onclick="removeEditPrevAt(${i});event.stopPropagation()" title="刪除此圖">${icon('trash')}</button>
       <span class="prev-order">${i + 1}</span>
     </div>`).join('');
+  syncPickPrevSelection('edit');
 }
 function editPrevDragStart(e, i) { S.ePrevDragIdx = i; S.ePrevJustMovedKey = null; clearPrevDragIndicator('edit'); e.currentTarget.classList.add('drag'); e.dataTransfer.effectAllowed = 'move'; }
 function editPrevDragOver(e) { e.preventDefault(); e.dataTransfer.dropEffect = 'move'; if (S.ePrevDragIdx === null) return; setPrevDragIndicator('edit', Number(e.currentTarget.dataset.i)); }
