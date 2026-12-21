@@ -3355,6 +3355,7 @@ function renderTextPreviewPage(item, file, text, options = {}) {
   <style>
     :root{--bg:#fff;--text:#222;--muted:#777;--line:#e8e8e8;--link:#2f6db5;--panel:#fbfbfb}
     html[data-theme="dark"]{--bg:#111118;--text:#ece7df;--muted:#9a958d;--line:#2a2a34;--link:#8fb6ff;--panel:#171720}
+    ${isTxt ? 'html[data-theme="dark"]{--bg:#313338;--text:#dbdee1}' : ''}
     *{box-sizing:border-box}
     html,body{margin:0;padding:0;background:var(--bg);color:var(--text)}
     body{font-family:${PREVIEW_SERIF_FONT_STACK};text-rendering:optimizeLegibility;-webkit-font-smoothing:antialiased;transition:background .2s ease,color .2s ease}
@@ -3514,6 +3515,20 @@ function renderTextPreviewPage(item, file, text, options = {}) {
     .find-grid label{display:grid;gap:6px;font-size:14px;color:var(--muted)}
     .find-grid input{width:100%;padding:10px 12px;border:1px solid var(--line);border-radius:12px;background:var(--panel);color:var(--text);font:inherit;outline:none}
     .find-grid input:focus{border-color:var(--link)}
+    #findReplaceWindow{width:min(94vw,380px);right:min(3vw,40px);top:min(10vh,96px);max-height:88dvh;display:flex;flex-direction:column;overflow:hidden}
+    #findReplaceWindow .window-body{overflow:auto}
+    #findReplaceWindow .find-actions{grid-template-columns:1fr auto 1fr}
+    #findReplaceWindow .find-actions button{padding-inline:6px}
+    .find-results-head,.find-result{display:flex;align-items:center;gap:8px;border-top:1px solid var(--line);padding:8px 0}
+    .find-results-head{margin-top:12px;font-size:14px}
+    .find-results-head label{display:flex;align-items:center;gap:4px;cursor:pointer}
+    #findResults input{accent-color:var(--link);cursor:pointer;width:16px;height:16px;flex:none}
+    #findResults button{flex:1;min-width:0;text-align:left;background:none;color:var(--text);font:inherit;border:0;cursor:pointer;padding:4px;border-radius:6px;overflow-wrap:anywhere}
+    #findResults button:hover,.find-result.active{background:color-mix(in srgb,var(--link) 12%,transparent)}
+    #findResultsList{max-height:min(32dvh,320px);overflow:auto;overscroll-behavior:contain;font-size:14px}
+    .find-result small{display:block;color:var(--muted);margin-bottom:4px}
+    .find-result span{white-space:pre-wrap}
+    .find-result mark{background:#ffdf87;color:#352500;border-radius:3px}
     .history-modal-card{width:min(96vw,1080px)}
     .history-detail-modal-card{width:min(96vw,1080px);padding:0;overflow:hidden}
     .history-layout{display:grid;grid-template-columns:260px minmax(0,1fr);gap:16px;margin-top:18px;align-items:start}
@@ -3608,7 +3623,15 @@ function renderTextPreviewPage(item, file, text, options = {}) {
   </main>
   ${isTxt ? `<div class="modal floating-modal" id="tocModal" aria-hidden="true"><div class="modal-bg" id="tocModalBg"></div><section class="floating-window toc-window" id="tocWindow" role="dialog" aria-labelledby="tocModalTitle"><div class="toc-resize-handle" id="tocResizeHandle" role="separator" aria-label="調整目錄寬度" aria-orientation="vertical" tabindex="0"></div><div class="window-head" id="tocDragHandle"><h3 id="tocModalTitle">目錄</h3><button type="button" class="window-close" id="tocCloseBtn" aria-label="關閉" data-shortcut="Esc">×</button></div><div class="window-body"><div id="tocEmpty" class="toc-empty" style="display:none">目前沒有可跳轉的目錄項目。</div><div id="tocList" class="toc-list"></div><div class="modal-actions toc-actions" style="margin-top:14px"><button type="button" id="tocClearBtn">清空</button><button type="button" id="tocRefreshBtn">掃描</button>${canEditTxt ? `<button type="button" id="tocAddBtn">新增目前段落</button>` : ''}</div></div></section></div>` : ''}
   ${isTxt && canEditTxt ? `<div class="modal floating-modal" id="formatModal" aria-hidden="true"><div class="modal-bg" id="formatModalBg"></div><section class="floating-window format-modal-card" id="formatWindow" role="dialog" aria-labelledby="formatModalTitle"><div class="window-head" id="formatDragHandle"><h3 id="formatModalTitle">格式化排版</h3><button type="button" class="window-close" id="formatCloseBtn" aria-label="關閉" data-shortcut="Esc">×</button></div><div class="window-body"><div class="encoding-field"><label for="encodingToggleBtn">切換編碼</label><div class="encoding-menu-wrap"><button type="button" id="encodingToggleBtn" class="encoding-toggle" aria-haspopup="true" aria-expanded="false" aria-controls="encodingMenu"><span id="encodingToggleLabel">${escapeXml(getEncodingToggleLabel(selectedEncoding))}</span><span class="encoding-toggle-caret" aria-hidden="true">▾</span></button><select id="encodingSelect" class="encoding-select" aria-label="TXT 編碼" tabindex="-1">${encodingOptionsHtml}</select><div id="encodingMenu" class="encoding-menu" role="menu">${encodingMenuHtml}</div></div></div><div class="encoding-field display-mode-field"><label for="displayModeToggleBtn">顯示模式</label><div class="encoding-menu-wrap"><button type="button" id="displayModeToggleBtn" class="encoding-toggle" aria-haspopup="true" aria-expanded="false" aria-controls="displayModeMenu"><span id="displayModeToggleLabel">Markdown 模式</span><span class="encoding-toggle-caret" aria-hidden="true">▾</span></button><div id="displayModeMenu" class="encoding-menu" role="menu" aria-label="顯示模式"><button type="button" class="encoding-menu-item is-active" data-display-mode="markdown" role="menuitemradio" aria-checked="true">Markdown 模式</button><button type="button" class="encoding-menu-item" data-display-mode="plain" role="menuitemradio" aria-checked="false">純文字模式</button></div></div></div><div class="format-grid"><button type="button" class="format-action-btn format-action-btn-wide" data-action="open_toc" data-shortcut="Ctrl+J">目錄</button><button type="button" class="format-action-btn format-action-btn-wide" data-action="find_replace" data-shortcut="Ctrl+H">尋找與取代</button><button type="button" class="format-action-btn" data-action="indent_add">插入段首縮排</button><button type="button" class="format-action-btn" data-action="indent_remove">去除段首縮排</button><button type="button" class="format-action-btn" data-action="add_blank_line">在段落與段落間新增一個空行</button><button type="button" class="format-action-btn" data-action="trim_blank_lines">去除段落與段落間所有的空行</button><button type="button" class="format-action-btn" data-action="punct_fullwidth">半形符號轉全形符號</button><button type="button" class="format-action-btn" data-action="cn_to_twp">简体中文 轉 繁體中文</button><button type="button" class="format-action-btn" data-action="t_to_cn">繁體中文 轉 简体中文</button><button type="button" class="format-action-btn" data-action="cjk_spacing">在中英文之間插入空白</button></div></div></section></div>` : ''}
-  ${isTxt && canEditTxt ? `<div class="modal floating-modal" id="findReplaceModal" aria-hidden="true"><div class="modal-bg" id="findReplaceModalBg"></div><section class="floating-window" id="findReplaceWindow" role="dialog" aria-labelledby="findReplaceTitle"><div class="window-head" id="findDragHandle"><h3 id="findReplaceTitle">尋找與取代</h3><button type="button" class="window-close" id="findReplaceCloseBtn" aria-label="關閉" data-shortcut="Esc">×</button></div><div class="window-body"><div class="find-grid"><label>尋找<input id="findInput" type="text" autocomplete="off" spellcheck="false"></label><label>取代成<input id="replaceInput" type="text" autocomplete="off" spellcheck="false"></label></div><p id="findSummary" class="diff-empty" style="margin:10px 0 0">請先輸入要尋找的文字。</p><div class="modal-actions find-actions"><button type="button" id="findNextBtn">下一筆</button><button type="button" id="replaceOneBtn">取代</button><button type="button" id="replaceAllBtn">全取代</button></div></div></section></div>` : ''}
+  ${isTxt && canEditTxt ? `<div class="modal floating-modal" id="findReplaceModal" aria-hidden="true"><div class="modal-bg" id="findReplaceModalBg"></div><section class="floating-window" id="findReplaceWindow" role="dialog" aria-labelledby="findReplaceTitle"><div class="window-head" id="findDragHandle"><h3 id="findReplaceTitle">尋找與取代</h3><button type="button" class="window-close" id="findReplaceCloseBtn" aria-label="關閉" data-shortcut="Esc">×</button></div><div class="window-body"><div class="find-grid"><label>尋找<input id="findInput" type="text" autocomplete="off" spellcheck="false"></label><label>取代成<input id="replaceInput" type="text" autocomplete="off" spellcheck="false"></label></div><p id="findSummary" class="diff-empty" style="margin:10px 0 0">請先輸入要尋找的文字。</p><div class="modal-actions find-actions"><button type="button" id="findNextBtn">下一筆</button><button type="button" id="replaceOneBtn">取代</button><button type="button" id="replaceAllBtn">全取代</button></div>
+    <div id="findResults" hidden>
+      <div class="find-results-head">
+        <button type="button" id="findToggle" aria-expanded="true" aria-controls="findResultsList">符合的段落</button>
+        <label><input type="checkbox" id="findSelectAll">全部選取</label>
+      </div>
+      <div id="findResultsList"></div>
+    </div>
+  </div></section></div>` : ''}
   ${isTxt && canEditTxt ? `<div class="modal" id="historyModal" aria-hidden="true"><div class="modal-bg" id="historyModalBg"></div><div class="modal-card history-modal-card" role="dialog" aria-modal="true" aria-labelledby="historyModalTitle"><h3 id="historyModalTitle">編輯記錄</h3><p>桌機可直接查看版本記錄；手機點擊版本後會開啟詳情。</p><div class="history-layout"><div class="history-list" id="historyList"></div><div class="history-inline-view"><div class="history-meta"><strong id="historyInlineVersionTitle">尚未選擇版本</strong><span id="historyInlineVersionMeta" class="diff-empty"></span></div><div class="history-compare-grid"><section class="history-record-pane history-compare-pane"><div class="history-pane-title">版本記錄</div><div class="history-record-body" id="historyInlineVersionDiff"></div></section><section class="history-record-pane history-compare-pane"><div class="history-pane-title">目前內文</div><div class="history-record-body" id="historyInlineCurrentDiff"></div></section></div><div class="modal-actions" style="margin-top:0"><button type="button" id="historyInlineRestoreBtn">還原到此版本</button></div></div></div><div class="modal-actions"><button type="button" id="historyClearBtn">清空編輯記錄</button><button type="button" id="historyCloseBtn" data-shortcut="Esc">關閉</button></div></div></div>` : ''}
   ${isTxt && canEditTxt ? `<div class="modal history-detail-modal" id="historyDetailModal" aria-hidden="true"><div class="modal-bg" id="historyDetailModalBg"></div><div class="modal-card history-detail-modal-card" role="dialog" aria-modal="true" aria-labelledby="historyDetailModalTitle"><div class="history-detail-shell"><div class="history-detail-topbar"><button type="button" class="history-back-btn" id="historyDetailCloseBtn" aria-label="返回" data-shortcut="Esc">←</button><h3 id="historyDetailModalTitle">歷史詳情</h3></div><div class="history-detail-body"><div class="history-view"><div class="history-meta"><strong id="historyVersionTitle">尚未選擇版本</strong><span id="historyVersionMeta" class="diff-empty"></span></div><section class="history-record-pane"><div class="diff-head">版本記錄</div><div class="history-record-body" id="historyVersionDiff"></div></section></div></div><div class="history-detail-footer"><button type="button" class="history-restore-btn" id="historyRestoreBtn">還原到此版本</button></div></div></div></div>` : ''}
   ${isTxt && canEditTxt ? `<div class="modal" id="historyClearConfirmModal" aria-hidden="true"><div class="modal-bg" id="historyClearConfirmModalBg"></div><div class="modal-card" role="dialog" aria-modal="true" aria-labelledby="historyClearConfirmTitle"><h3 id="historyClearConfirmTitle">清空編輯記錄</h3><p>確定要清空這份 TXT 的全部編輯記錄嗎？</p><div class="confirm-actions"><button type="button" id="historyClearCancelBtn" data-shortcut="Esc">取消</button><button type="button" class="confirm-danger" id="historyClearConfirmBtn">確定</button></div></div></div>` : ''}
@@ -3734,7 +3757,16 @@ function renderTextPreviewPage(item, file, text, options = {}) {
     function closeEncodingMenu(){if(encodingMenu)encodingMenu.classList.remove('is-open');if(encodingToggleBtn)encodingToggleBtn.setAttribute('aria-expanded','false');}
     function openEncodingMenu(){if(!encodingMenu||!encodingToggleBtn)return;positionEncodingMenu();encodingMenu.classList.add('is-open');encodingToggleBtn.setAttribute('aria-expanded','true');}
     function toggleEncodingMenu(){if(encodingMenu?.classList.contains('is-open'))closeEncodingMenu();else openEncodingMenu();}
-    function closeFindReplaceModal(){closeModal(findReplaceModal);}
+    function closeFindReplaceModal(){
+      closeModal(findReplaceModal);
+      checkedLines.clear();
+      findRows=[];
+      findNeedle='';
+      findSource='';
+      findList.replaceChildren();
+      findResults.hidden=true;
+      syncFindControls();
+    }
     function openFindReplaceModal(){openModal(findReplaceModal);updateFindSummary();setTimeout(()=>findInput?.focus(),0);findInput?.select();}
     function closeHistoryModal(){closeModal(historyModal);}
     function closeHistoryDetailModal(){closeModal(historyDetailModal);}
@@ -3748,7 +3780,138 @@ function renderTextPreviewPage(item, file, text, options = {}) {
     function countMatches(text,needle){if(!needle)return 0;let count=0,start=0;while(true){const idx=String(text||'').indexOf(needle,start);if(idx<0)break;count+=1;start=idx+Math.max(needle.length,1);}return count;}
     function getMatchOrdinal(text,needle,index){if(!needle||index<0)return 0;let count=0,start=0;while(true){const idx=String(text||'').indexOf(needle,start);if(idx<0||idx>index)break;count+=1;if(idx===index)break;start=idx+Math.max(needle.length,1);}return count;}
     function getFindText(){return editor?.getVisibleText?.()??editor?.value??'';}
-    function updateFindSummary(activeIndex=-1){if(!findSummary)return;const needle=String(findInput?.value||'');if(!needle){findSummary.textContent='請先輸入要尋找的文字。';return;}const total=countMatches(getFindText(),needle);if(!total){findSummary.textContent='目前找不到符合結果。';return;}if(activeIndex>=0){findSummary.innerHTML='共 '+total+' 筆符合結果，<br>目前選到第 '+getMatchOrdinal(getFindText(),needle,activeIndex)+' 筆。';return;}findSummary.textContent='共 '+total+' 筆符合結果。';}
+    const findResults=document.getElementById('findResults');
+    const findList=document.getElementById('findResultsList');
+    const findToggle=document.getElementById('findToggle');
+    const findSelectAll=document.getElementById('findSelectAll');
+    let findRows=[], findSource='', findNeedle='', findMode='';
+    const checkedLines=new Set();
+
+    function syncFindControls(){
+      const count=checkedLines.size;
+      findSelectAll.checked=count>0 && count===findRows.length;
+      findSelectAll.indeterminate=count>0 && count<findRows.length;
+      replaceOneBtn.textContent=count?'取代已選（'+count+'）':'取代';
+      replaceOneBtn.title=count?'取代勾選段落中所有符合的文字':'取代目前這一筆';
+      findToggle.textContent=(findList.hidden?'▸ ':'▾ ')+'符合的段落（'+findRows.length+'）';
+      findToggle.setAttribute('aria-expanded',String(!findList.hidden));
+    }
+    findToggle?.addEventListener('click',()=>{
+      findList.hidden=!findList.hidden;
+      syncFindControls();
+      fitFindWindow();
+    });
+    function fitFindWindow(){
+      if(!findReplaceWindow.style.top)return;
+      const rect=findReplaceWindow.getBoundingClientRect();
+      if(rect.bottom>window.innerHeight-12){
+        findReplaceWindow.style.top=Math.max(0,window.innerHeight-rect.height-12)+'px';
+      }
+    }
+    findSelectAll?.addEventListener('change',()=>{
+      checkedLines.clear();
+      for(const row of findRows){
+        row.box.checked=findSelectAll.checked;
+        if(row.box.checked)checkedLines.add(row.line);
+      }
+      syncFindControls();
+    });
+    function createFindRow(line,text,start,first){
+      const row=document.createElement('div'),box=document.createElement('input');
+      const jump=document.createElement('button'),label=document.createElement('small'),preview=document.createElement('span');
+      row.className='find-result';
+      box.type='checkbox';
+      box.setAttribute('aria-label','選取第 '+(line+1)+' 行');
+      box.addEventListener('change',()=>{
+        if(box.checked)checkedLines.add(line);
+        else checkedLines.delete(line);
+        syncFindControls();
+      });
+      jump.type='button';
+      jump.title='跳至第 '+(line+1)+' 行';
+      jump.addEventListener('click',()=>findNextMatch(start+first));
+      const end=Math.min(text.length,first+findNeedle.length+64);
+      const positions=[];
+      let pos=Math.max(0,first-32);
+      if(pos)preview.append('…');
+      for(let at=first;at>=0;at=text.indexOf(findNeedle,at+findNeedle.length)){
+        positions.push(at);
+        if(at+findNeedle.length>end)continue;
+        const mark=document.createElement('mark');
+        mark.textContent=findNeedle;
+        preview.append(text.slice(pos,at),mark);
+        pos=at+findNeedle.length;
+      }
+      preview.append(text.slice(pos,end)+(end<text.length?'…':''));
+      label.textContent='第 '+(line+1)+' 行 · '+positions.length+' 處';
+      jump.append(label,preview);
+      row.append(box,jump);
+      return {line,start,end:start+text.length,positions,box,row};
+    }
+    function updateFindSummary(activeIndex=-1){
+      if(!findReplaceModal?.classList.contains('on'))return;
+      const needle=findInput.value,mode=editor.getDisplayMode?.();
+      if(needle!==findNeedle || findSource!==editor.value || mode!==findMode){
+        findSource=editor.value;
+        findMode=mode;
+        findNeedle=needle;
+        checkedLines.clear();
+        findRows=[];
+        const fragment=document.createDocumentFragment();
+        if(needle){
+          let start=0;
+          getFindText().split('\\n').forEach((text,line)=>{
+            const first=text.indexOf(needle);
+            if(first>=0){
+              const result=createFindRow(line,text,start,first);
+              findRows.push(result);
+              fragment.append(result.row);
+            }
+            start+=text.length+1;
+          });
+        }
+        findList.replaceChildren(fragment);
+        findList.scrollTop=0;
+        findResults.hidden=!findRows.length;
+      }
+      syncFindControls();
+      const total=findRows.reduce((sum,item)=>sum+item.positions.length,0);
+      findSummary.textContent=!needle?'請先輸入要尋找的文字。':!total?'目前找不到符合結果。':
+        '共 '+total+' 筆符合結果。'+(activeIndex>=0?'目前選到第 '+getMatchOrdinal(getFindText(),needle,activeIndex)+' 筆。':'');
+      fitFindWindow();
+      for(const item of findRows){
+        const active=activeIndex>=item.start && activeIndex<item.end;
+        item.row.classList.toggle('active',active);
+        if(active&&!findList.hidden)item.row.scrollIntoView({block:'nearest'});
+      }
+    }
+    function replaceCheckedLines(){
+      if(findSource!==editor.value || findMode!==editor.getDisplayMode?.() || findNeedle!==findInput.value){
+        updateFindSummary();
+        setStatusMessage('內容已變更，請重新勾選段落。','error');
+        return false;
+      }
+      const lines=findSource.split('\\n'),replacement=replaceInput.value;
+      let total=0;
+      for(const {line,positions} of findRows){
+        if(!checkedLines.has(line))continue;
+        total+=positions.length;
+        if(findMode!=='markdown'){
+          lines[line]=lines[line].split(findNeedle).join(replacement);
+          continue;
+        }
+        // 由後往前套用可見文字座標，保留該行的 Markdown 格式。
+        for(let i=positions.length-1;i>=0;i--){
+          const at=positions[i];
+          lines[line]=window.TxtFormat.replaceVisible(lines[line],at,at+findNeedle.length,replacement).text;
+        }
+      }
+      return applyTrackedState({text:lines.join('\\n'),filename:filenameInput?.value||''},
+        '已取代勾選的 '+checkedLines.size+' 個段落，共 '+total+' 處。');
+    }
+    replaceInput?.addEventListener('keydown',event=>{
+      if(event.key==='Enter'&&!event.isComposing){event.preventDefault();replaceCurrentMatch();}
+    });
     function centerSelectionInEditor(index){if(!editor)return;if(typeof window.scrollTxtEditorPositionIntoView==='function'){window.scrollTxtEditorPositionIntoView(index);return;}const textBefore=(editor.value||'').slice(0,Math.max(0,index));const style=window.getComputedStyle(editor);const lineHeight=parseFloat(style.lineHeight)||parseFloat(style.fontSize)*1.8||28;const lineCount=textBefore.split('\\n').length-1;const lineOffset=lineCount*lineHeight;const rect=editor.getBoundingClientRect();const pageTarget=window.scrollY+rect.top+lineOffset-window.innerHeight/2+lineHeight;const maxPageScroll=Math.max(0,document.documentElement.scrollHeight-window.innerHeight);window.scrollTo({top:Math.max(0,Math.min(pageTarget,maxPageScroll)),behavior:'smooth'});}
     function splitHistoryParagraphs(text){return normalizeLineEndings(text).split('\\n').map(line=>String(line??''));}
     function splitHistoryBlocks(text){const lines=normalizeLineEndings(text).split('\\n').map(line=>String(line??''));const blocks=[];let current=[];const flush=()=>{if(!current.length)return;blocks.push(current.join('\\n'));current=[];};for(const line of lines){if(String(line).trim()){current.push(line);continue;}flush();}flush();return blocks;}
@@ -3767,7 +3930,7 @@ function renderTextPreviewPage(item, file, text, options = {}) {
     function restoreHistoryVersion(){const version=historyVersions.find(entry=>entry.id===selectedHistoryId);if(!version)return;applyTrackedState({text:version.text||'',filename:(version.filename||filenameInput?.value||'').replace(/\\.txt$/i,'')},'已還原選取的編輯記錄。','目前內容與選取版本相同。');window.applyTxtTocState?.(version.tocState||null,false);renderHistoryDiff();}
     function runFormatAction(action){if(!editor)return;const value=editor.value||'';switch(action){case 'open_toc':tocModal?.classList.add('on');tocModal?.setAttribute('aria-hidden','false');tocCloseBtn?.focus();return;case 'add_blank_line':applyTrackedState({text:addBlankLineBetweenParagraphs(value),filename:filenameInput?.value||''},'已在每個段落之間新增一個空列。','目前沒有可新增空列的段落間隔。');return;case 'trim_blank_lines':applyTrackedState({text:trimExtraBlankLines(value),filename:filenameInput?.value||''},'已移除段落間所有空列。','目前段落間沒有空列。');return;case 'cjk_spacing':applyTrackedState({text:addCjkSpacing(value),filename:filenameInput?.value||''},'已在中英文之間補上空白。','目前不需要調整中英文空白。');return;case 'indent_add':applyTrackedState({text:formatParagraphIndent(value),filename:filenameInput?.value||''},'已在每一行行首插入兩個全形空格。','目前每一行都已有段首縮排。');return;case 'indent_remove':applyTrackedState({text:stripParagraphIndent(value),filename:filenameInput?.value||''},'已移除段首縮排。','目前沒有可移除的段首縮排。');return;case 'cn_to_twp':if(!cnToTwp){setStatusMessage('繁簡轉換元件尚未載入。','error');return;}applyTrackedState({text:window.TxtFormat?window.TxtFormat.transformText(value,cnToTwp):cnToTwp(value),filename:filenameInput?.value||''},'已轉成繁體中文（台灣）。');return;case 't_to_cn':if(!tToCn){setStatusMessage('繁簡轉換元件尚未載入。','error');return;}applyTrackedState({text:window.TxtFormat?window.TxtFormat.transformText(value,tToCn):tToCn(value),filename:filenameInput?.value||''},'已轉成簡體中文。');return;case 'punct_fullwidth':applyTrackedState({text:halfwidthPunctuationToFullwidth(value),filename:filenameInput?.value||''},'已將半形符號轉為全形符號。','目前沒有需要轉換的半形符號。');return;case 'find_replace':openFindReplaceModal();return;default:return;}}
     function findNextMatch(startIndex=null){if(!editor)return false;const needle=String(findInput?.value||'');if(!needle){updateFindSummary();setStatusMessage('請先輸入要尋找的文字。','error');return false;}const haystack=getFindText();const total=countMatches(haystack,needle);if(!total){updateFindSummary();setStatusMessage('找不到符合的文字。','error');return false;}const from=startIndex===null?(editor.getVisibleSelection?.()?.to??editor.selectionEnd??0):startIndex;let idx=haystack.indexOf(needle,from);if(idx<0&&from>0)idx=haystack.indexOf(needle,0);if(idx<0){updateFindSummary();setStatusMessage('找不到符合的文字。','error');return false;}const ordinal=getMatchOrdinal(haystack,needle,idx),range=editor.visibleRangeToSource?.(idx,idx+needle.length)||{from:idx,to:idx+needle.length};editor.focus();editor.setSelectionRange(range.from,range.to,'forward');requestAnimationFrame(()=>centerSelectionInEditor(range.from));updateFindSummary(idx);setStatusMessage('已找到第 '+ordinal+' / '+total+' 筆。','success');return true;}
-    function replaceCurrentMatch(){if(!editor)return false;const needle=String(findInput?.value||''),replacement=String(replaceInput?.value||'');if(!needle){updateFindSummary();setStatusMessage('請先輸入要尋找的文字。','error');return false;}const visibleSelection=editor.getVisibleSelection?.()||{from:editor.selectionStart??0,to:editor.selectionEnd??0},selected=getFindText().slice(visibleSelection.from,visibleSelection.to);if(selected!==needle&&!findNextMatch(visibleSelection.to))return false;const start=editor.selectionStart??0,end=editor.selectionEnd??start;commitPendingInputGroup();pendingInputState=null;rememberUndoState(snapshotState(),true);editor.setRangeText(replacement,start,end,'end');resizeEditor();syncDirtyState();editor.focus();const remaining=countMatches(getFindText(),needle);updateFindSummary();setStatusMessage('已取代 1 筆，剩餘 '+remaining+' 筆符合結果。','success');return true;}
+    function replaceCurrentMatch(){if(checkedLines.size)return replaceCheckedLines();if(!editor)return false;const needle=String(findInput?.value||''),replacement=String(replaceInput?.value||'');if(!needle){updateFindSummary();setStatusMessage('請先輸入要尋找的文字。','error');return false;}const visibleSelection=editor.getVisibleSelection?.()||{from:editor.selectionStart??0,to:editor.selectionEnd??0},selected=getFindText().slice(visibleSelection.from,visibleSelection.to);if(selected!==needle&&!findNextMatch(visibleSelection.to))return false;const start=editor.selectionStart??0,end=editor.selectionEnd??start;commitPendingInputGroup();pendingInputState=null;rememberUndoState(snapshotState(),true);editor.setRangeText(replacement,start,end,'end');resizeEditor();syncDirtyState();editor.focus();const remaining=countMatches(getFindText(),needle);updateFindSummary();setStatusMessage('已取代 1 筆，剩餘 '+remaining+' 筆符合結果。','success');return true;}
     function replaceAllMatches(){if(!editor)return;const needle=String(findInput?.value||''),replacement=String(replaceInput?.value||'');if(!needle){updateFindSummary();setStatusMessage('請先輸入要尋找的文字。','error');return;}const total=countMatches(getFindText(),needle);if(!total){updateFindSummary();setStatusMessage('找不到符合的文字。','error');return;}const changed=applyTrackedState({text:editor.replaceAllVisibleMatches?.(needle,replacement)??editor.value.split(needle).join(replacement),filename:filenameInput?.value||''},'已取代 '+total+' 筆結果。','目前沒有找到要取代的文字。');if(changed)window.alert('已取代'+total+'筆結果。');}
     function insertIndentAtCursor(event){if(!editor||event.key!=='Tab'||event.shiftKey||event.altKey||event.ctrlKey||event.metaKey)return false;event.preventDefault();commitPendingInputGroup();rememberUndoState(snapshotState(),true);const start=editor.selectionStart??0,end=editor.selectionEnd??start;editor.setRangeText(INDENT,start,end,'end');resizeEditor();syncDirtyState();return true;}
     function prepareEnterInput(event){if(!editor||event.key!=='Enter'||event.altKey||event.ctrlKey||event.metaKey)return;if(isComposing||event.isComposing||editor.readOnly)return;commitPendingInputGroup();pendingInputState=snapshotState();}
