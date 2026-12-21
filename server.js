@@ -3355,7 +3355,7 @@ function renderTextPreviewPage(item, file, text, options = {}) {
   <style>
     :root{--bg:#fff;--text:#222;--muted:#777;--line:#e8e8e8;--link:#2f6db5;--panel:#fbfbfb}
     html[data-theme="dark"]{--bg:#111118;--text:#ece7df;--muted:#9a958d;--line:#2a2a34;--link:#8fb6ff;--panel:#171720}
-    ${isTxt ? 'html[data-theme="dark"]{--bg:#313338;--text:#dbdee1}' : ''}
+    ${isTxt ? 'html[data-theme="dark"]{--bg:#313338;--text:#dbdee1;--muted:#949ba4}' : ''}
     *{box-sizing:border-box}
     html,body{margin:0;padding:0;background:var(--bg);color:var(--text)}
     body{font-family:${PREVIEW_SERIF_FONT_STACK};text-rendering:optimizeLegibility;-webkit-font-smoothing:antialiased;transition:background .2s ease,color .2s ease}
