@@ -3365,6 +3365,7 @@ function renderTextPreviewPage(item, file, text, options = {}) {
     .meta-main{flex:1;min-width:0}
     .meta-side{display:flex;flex-direction:column;align-items:flex-end;justify-content:space-between;gap:18px}
     .title-wrap{flex:1;min-width:0}
+    ${isTxt ? 'html[data-theme="dark"] .title-wrap{--text:#f2f3f5;color:var(--text)}' : ''}
     .title{margin:0;font-size:28px;line-height:1.32;font-weight:700;letter-spacing:.01em}
     .filename-input{width:100%;margin:0;padding:0;border:none;background:transparent;color:var(--text);font:inherit;font-size:28px;line-height:1.32;font-weight:700;letter-spacing:.01em;outline:none}
     .meta-times{display:flex;align-items:center;gap:10px;flex-wrap:wrap;margin-top:18px;font-size:15px;color:var(--muted)}
