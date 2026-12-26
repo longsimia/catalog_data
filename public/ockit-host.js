@@ -7,7 +7,15 @@
     frame.title = '角色網站編輯器';
     frame.setAttribute('sandbox', 'allow-scripts allow-same-origin allow-downloads allow-popups');
     frame.referrerPolicy = 'no-referrer';
+    // TXT 的開啟網址只由網站提供，編輯器只能指定編號。
+    let txts = [];
     const request = async (message) => {
+      if (message.action === 'open') {
+        const txt = txts.find(entry => entry.id === message.ref);
+        if (!txt) throw new Error('找不到這個 TXT 附件');
+        window.open(txt.openUrl, '_blank', 'noopener');
+        return true;
+      }
       const target = new URL(url, location.origin);
       const options = { headers: { Authorization: 'Bearer ' + token } };
       if (message.action === 'read') target.searchParams.set('file', message.path);
@@ -24,12 +32,23 @@
           options.body.append('files', entry.blob, 'attachment');
         }
       }
+      if (message.action === 'txts' || message.action === 'publish') {
+        target.pathname = target.pathname.replace(/\/ockit-site$/, '/hub-txts');
+      }
+      if (message.action === 'publish') {
+        options.method = 'PUT';
+        options.headers['Content-Type'] = 'application/json';
+        options.body = JSON.stringify({ ids: message.ids, shared: message.shared });
+      }
       const response = await fetch(target, options);
       if (!response.ok) {
         const body = await response.json().catch(() => ({}));
         throw new Error(body.error || '無法存取項目附件');
       }
-      return message.action === 'read' ? response.blob() : response.json();
+      if (message.action === 'read') return response.blob();
+      const result = await response.json();
+      if (Array.isArray(result.txts)) txts = result.txts;
+      return result;
     };
     window.addEventListener('message', async (event) => {
       const message = event.data;
@@ -39,7 +58,7 @@
         return;
       }
       if (message.type !== 'ockit-request' ||
-          !['list', 'read', 'save'].includes(message.action)) return;
+          !['list', 'read', 'save', 'txts', 'publish', 'open'].includes(message.action)) return;
       const reply = { type: 'ockit-response', id: message.id };
       try { reply.result = await request(message); }
       catch (error) { reply.error = error.message; }

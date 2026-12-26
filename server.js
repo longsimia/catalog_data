@@ -14,6 +14,7 @@ const iconv   = require('iconv-lite');
 const WordExtractor = require('word-extractor');
 const TxtFormat = require('./src/txt-format');
 const { parseProjectData, reconcilePreviewReferences } = require('./src/ockit-preview-refs');
+const { parseHubData, publicHubData, serializeHubData } = require('./src/txt-hub');
 
 const app      = express();
 const PORT     = process.env.PORT || 3000;
@@ -34,6 +35,8 @@ const APP_TIME_ZONE = 'Asia/Taipei';
 const DEFAULT_PUBLIC_SHARE_ORIGIN = 'https://share.rikastudio.com';
 const OCKIT_EDITOR_ORIGIN = normalizeHttpOrigin(process.env.OCKIT_EDITOR_ORIGIN) || DEFAULT_PUBLIC_SHARE_ORIGIN;
 const OCKIT_EDITOR_SHARE_TOKEN = 'ockitEd1';
+// editor.html：相簿、角色頁編輯器；collection_editor.html：TXT 集中頁編輯器
+const OCKIT_EDITOR_FILE = /^(?:collection_)?editor\.html$/i;
 const THUMB_MAX_EDGE = 400;
 const THUMB_QUALITY = 80;
 const SCENARIO_LIGHTBOX_PREVIEW_MAX_EDGE = 1600;
@@ -4455,6 +4458,22 @@ function remapPreviewShareFileLocations(cfg, collection = 'scenario', itemId = '
   return changed;
 }
 
+// 建立或重新啟用某個附件的公開連結；同一個檔案沿用原本的網址和密碼。
+function enablePreviewShare(cfg, target) {
+  cfg.previewShareLinks = cfg.previewShareLinks && typeof cfg.previewShareLinks === 'object' ? cfg.previewShareLinks : {};
+  const shareEntry = { ...target, createdAt: Date.now(), enabled: true, passwordHash: '' };
+  let token = findExistingPreviewShareToken(cfg.previewShareLinks, shareEntry);
+  if (!token) token = createPreviewShareToken(cfg.previewShareLinks);
+  const previous = cfg.previewShareLinks[token] && typeof cfg.previewShareLinks[token] === 'object' ? cfg.previewShareLinks[token] : {};
+  cfg.previewShareLinks[token] = {
+    ...previous,
+    ...shareEntry,
+    enabled: true,
+    passwordHash: typeof previous.passwordHash === 'string' ? previous.passwordHash : ''
+  };
+  return token;
+}
+
 function createPreviewShareToken(existingLinks = {}) {
   for (let i = 0; i < 8; i += 1) {
     const token = crypto.randomBytes(6).toString('base64')
@@ -4941,7 +4960,7 @@ app.use('/uploads',
     const relativePath = decodeURIComponent(req.path);
     const segments = relativePath.toLowerCase().split('/');
     const editorPath = path.resolve(UPLOADS, '.' + relativePath);
-    if (!canReadStoredAsset(req, relativePath) || (segments.at(-1) === 'editor.html' &&
+    if (!canReadStoredAsset(req, relativePath) || (OCKIT_EDITOR_FILE.test(segments.at(-1)) &&
         isSubPath(editorPath, UPLOADS) && fs.existsSync(editorPath) &&
         isOckitEditor({ type: 'html-file', filename: 'editor.html', text: readTextFile(editorPath).text })) ||
         path.basename(relativePath).toLowerCase().startsWith('dl.')) {
@@ -5428,29 +5447,16 @@ app.post('/api/items/:id/preview-share', auth, (req, res) => {
     const previewIndex = Number(req.body?.index);
     const file = files[previewIndex];
     if (!file) return res.status(404).json({ error: '找不到可預覽的檔案。' });
-    if (file.name.toLowerCase() === 'editor.html' && isOckitEditor(resolvePreview(item, previewIndex, collection))) {
+    if (OCKIT_EDITOR_FILE.test(file.name) && isOckitEditor(resolvePreview(item, previewIndex, collection))) {
       return res.status(403).json({ error: '編輯器請透過項目的線上閱覽開啟。' });
     }
-    cfg.previewShareLinks = cfg.previewShareLinks && typeof cfg.previewShareLinks === 'object' ? cfg.previewShareLinks : {};
     const isSite = isOckitIndex({ item, preview: { file } });
-    const shareEntry = {
+    const token = enablePreviewShare(cfg, {
       collection,
       itemId: item.id,
       fileKey: isSite ? '' : String(file.key || '').trim(),
-      relativePath: isSite ? OCKIT_SHARE_PATH : String(file.relativePath || file.name || '').replace(/\\/g, '/').trim(),
-      createdAt: Date.now(),
-      enabled: true,
-      passwordHash: ''
-    };
-    let token = findExistingPreviewShareToken(cfg.previewShareLinks, shareEntry);
-    if (!token) token = createPreviewShareToken(cfg.previewShareLinks);
-    const previous = cfg.previewShareLinks[token] && typeof cfg.previewShareLinks[token] === 'object' ? cfg.previewShareLinks[token] : {};
-    cfg.previewShareLinks[token] = {
-      ...previous,
-      ...shareEntry,
-      enabled: true,
-      passwordHash: typeof previous.passwordHash === 'string' ? previous.passwordHash : ''
-    };
+      relativePath: isSite ? OCKIT_SHARE_PATH : String(file.relativePath || file.name || '').replace(/\\/g, '/').trim()
+    });
     saveCfg(cfg);
     const { sharePath, shareUrl } = buildPreviewShareUrl(req, token, cfg);
     return res.json({
@@ -5630,7 +5636,7 @@ function renderPreviewOpenShell(itemId, previewIndex, collection = 'scenario') {
       <p id="msg" role="status"></p>
     </div>
   </div>
-  <script src="/ockit-host.js?v=4"></script>
+  <script src="/ockit-host.js?v=5"></script>
   <script>
     (() => {
       const mode = localStorage.getItem('theme-mode') === 'dark' ? 'dark' : 'light';
@@ -5806,6 +5812,30 @@ function renderPreviewOpenShell(itemId, previewIndex, collection = 'scenario') {
 </html>`;
 }
 
+// 密碼解鎖後的通行碼只留在這個瀏覽器分頁：頁面一開啟就從網址移除，
+// 複製網址給別人仍需輸入密碼；重新整理或返回時再自動帶回。
+const SHARE_UNLOCKED_SCRIPT = `<script>(() => {
+  const url = new URL(location.href), access = url.searchParams.get('access');
+  if (!access) return;
+  try { sessionStorage.setItem('preview-access:' + location.pathname, access); } catch {}
+  url.searchParams.delete('access');
+  history.replaceState(history.state, '', url.href);
+})();</script>`;
+const SHARE_LOCKED_SCRIPT = `<script>(() => {
+  const key = 'preview-access:' + location.pathname, url = new URL(location.href);
+  let saved = '';
+  try { saved = sessionStorage.getItem(key) || ''; } catch {}
+  if (url.searchParams.has('access')) {
+    try { sessionStorage.removeItem(key); } catch {}
+    url.searchParams.delete('access');
+    history.replaceState(history.state, '', url.href);
+  } else if (saved) {
+    document.documentElement.style.visibility = 'hidden';
+    url.searchParams.set('access', saved);
+    location.replace(url.href);
+  }
+})();</script>`;
+
 function renderPreviewShareMetaTags(meta) {
   const safeTitle = escapeMetaContent(meta.title || meta.pageTitle || '公開閱覽');
   const safeDescription = escapeMetaContent(meta.description || '');
@@ -5821,7 +5851,7 @@ function renderPreviewShareMetaTags(meta) {
   <meta name="twitter:card" content="${safeImageUrl ? 'summary_large_image' : 'summary'}">
   ${isImageShare ? '' : `<meta name="twitter:title" content="${safeTitle}">`}
   ${!isImageShare && safeDescription ? `<meta name="twitter:description" content="${safeDescription}">` : ''}
-  ${safeImageUrl ? `<meta name="twitter:image" content="${safeImageUrl}">` : ''}`;
+  ${safeImageUrl ? `<meta name="twitter:image" content="${safeImageUrl}">` : ''}${meta.accessScript || ''}`;
 }
 
 function addPreviewShareMetadata(html, meta) {
@@ -5859,7 +5889,7 @@ function renderPreviewShareDocument(meta, styles, content, headExtra = '') {
 </html>`;
 }
 
-function renderPreviewSharePassword(token, site, meta) {
+function renderPreviewSharePassword(token, site, meta, extra = '') {
   const url = '/api/preview-share/' + encodeURIComponent(token) + '/auth';
   const authUrl = site ? url + '?site=' + encodeURIComponent(site) : url;
   return renderPreviewShareDocument(meta, `
@@ -5872,6 +5902,7 @@ function renderPreviewSharePassword(token, site, meta) {
     input,button{min-height:44px;padding:0 12px;border:1px solid var(--border);border-radius:7px;font:inherit}
     input{background:var(--bg);color:var(--text)} button{background:var(--accent);color:#140f00;cursor:pointer}
     #hint:empty{display:none}
+    main>button{margin-top:8px;padding:0;border:0;background:none;color:var(--text);opacity:.75}
   `, `<main>
     <h1>此公開連結需要密碼</h1>
     <form id="password-form" method="post" action="${escapeXml(authUrl)}">
@@ -5880,6 +5911,7 @@ function renderPreviewSharePassword(token, site, meta) {
     </form>
     <p id="hint" role="status"></p>
   </main>
+  ${extra}
   <script>
     document.documentElement.dataset.theme = localStorage.getItem('theme-mode') === 'dark' ? 'dark' : 'light';
     const form = document.getElementById('password-form');
@@ -5967,10 +5999,76 @@ function renderSharedOckitSite(cfg, resolved, meta, accessToken) {
     }
   }
   const src = JSON.stringify(url.href).replace(/</g, '\\u003c');
+  if (readTxtHub(share.collection, item)) return renderSharedTxtHub(cfg, resolved, meta, src, icon);
   return renderPreviewShareDocument(meta, 'body{margin:0}iframe{display:block;width:100%;height:100vh;border:0}',
     `<iframe id="site" title="角色頁" sandbox="allow-scripts allow-popups" referrerpolicy="no-referrer"></iframe>
     <script>document.getElementById('site').src = ${src} + location.hash;</script>`, icon);
 }
+
+// 集中頁在隔離的 iframe 內執行，不能自行換頁：由外層確認是這個項目已公開的 TXT 後，
+// 才前往該 TXT 自己的公開網址。返回資訊只留在這個瀏覽器分頁，不寫進網址。
+function renderSharedTxtHub(cfg, { item, share }, meta, src, icon) {
+  const urls = {};
+  for (const txt of listHubTxts(cfg, share.collection, item)) {
+    if (txt.id && txt.shared) urls[txt.id] = buildPreviewSharePath(txt.token, cfg);
+  }
+  return renderPreviewShareDocument(meta, 'body{margin:0}iframe{display:block;width:100%;height:100vh;height:100dvh;border:0}',
+    `<iframe id="site" title="TXT 集中頁" sandbox="allow-scripts allow-popups" referrerpolicy="no-referrer"></iframe>
+    <script>(() => {
+      const site = document.getElementById('site');
+      const urls = ${JSON.stringify(urls).replace(/</g, '\\u003c')};
+      const read = key => { try { return JSON.parse(sessionStorage.getItem(key)); } catch { return null; } };
+      const write = (key, value) => { try { sessionStorage.setItem(key, JSON.stringify(value)); } catch {} };
+      const clear = () => { try { sessionStorage.removeItem('txt-hub-state'); } catch {} };
+      addEventListener('message', event => {
+        const message = event.data;
+        if (event.source !== site.contentWindow || !message) return;
+        if (message.type === 'txt-hub-ready') {
+          const saved = read('txt-hub-state');
+          clear();
+          site.contentWindow.postMessage({ type: 'txt-hub-init',
+            state: saved && saved.hub === location.pathname ? saved.state : null }, '*');
+        }
+        if (message.type === 'txt-hub-open' && Object.prototype.hasOwnProperty.call(urls, message.id)) {
+          write('txt-hub-state', { hub: location.pathname, state: message.state });
+          write('txt-hub-from', { path: urls[message.id], hub: location.href });
+          location.href = urls[message.id];
+        }
+      });
+      addEventListener('pageshow', event => {
+        if (event.persisted) clear();
+      });
+      site.src = ${src} + location.hash;
+    })();</script>`, icon);
+}
+
+// 從集中頁開啟的 TXT（含密碼頁）才會出現返回按鈕；直接貼上網址開啟時沒有。
+const HUB_RETURN_SCRIPT = `<script>(() => {
+  let from;
+  try { from = JSON.parse(sessionStorage.getItem('txt-hub-from')); } catch {}
+  if (!from || from.path !== location.pathname) return;
+  let hub;
+  try { hub = new URL(from.hub); } catch { return; }
+  if (hub.origin !== location.origin) return;
+  if (!from.length) {
+    from.length = history.length;
+    try { sessionStorage.setItem('txt-hub-from', JSON.stringify(from)); } catch {}
+  }
+  const back = () => {
+    if (history.length !== from.length) return location.assign(hub.href);
+    const timer = setTimeout(() => location.assign(hub.href), 1500);
+    addEventListener('pagehide', () => clearTimeout(timer), { once: true });
+    history.back();
+  };
+  const button = document.createElement('button');
+  button.type = 'button';
+  button.className = 'action-btn';
+  button.textContent = '返回集中頁';
+  button.addEventListener('click', back);
+  const actions = document.querySelector('.actions');
+  if (actions) actions.prepend(button);
+  else document.querySelector('main')?.append(button);
+})();</script>`;
 
 async function sendResolvedPreview(res, item, preview, previewIndex, options = {}) {
   const collection = options.collection || 'scenario';
@@ -6034,7 +6132,11 @@ async function sendResolvedPreview(res, item, preview, previewIndex, options = {
         disableContextMenu
       });
   res.setHeader('Content-Type', 'text/html; charset=utf-8');
-  return res.send(options.shareMeta ? addPreviewShareMetadata(preview.html, options.shareMeta) : preview.html);
+  if (!options.shareMeta) return res.send(preview.html);
+  const html = addPreviewShareMetadata(preview.html, options.shareMeta);
+  if (preview.file?.ext !== '.txt') return res.send(html);
+  const end = html.lastIndexOf('</body>');
+  return res.send(html.slice(0, end) + HUB_RETURN_SCRIPT + html.slice(end));
 }
 
 function sendTxtPreviewPayload(res, item, preview, options = {}) {
@@ -6119,7 +6221,9 @@ app.get('/preview-share/:token', async (req, res) => {
     if (!access.ok && !access.requiresPassword) return res.status(access.status).send(access.error);
     const meta = getPreviewShareMeta(req, cfg, resolved);
     res.setHeader('Content-Type', 'text/html; charset=utf-8');
-    if (!access.ok) return res.send(renderPreviewSharePassword(req.params.token, getPublicShareSiteSlug(cfg), meta));
+    if (access.requiresPassword) meta.accessScript = access.ok ? SHARE_UNLOCKED_SCRIPT : SHARE_LOCKED_SCRIPT;
+    if (!access.ok) return res.send(renderPreviewSharePassword(req.params.token, getPublicShareSiteSlug(cfg), meta,
+      resolved.preview.file?.ext === '.txt' ? HUB_RETURN_SCRIPT : ''));
     const accessToken = access.requiresPassword ? getPreviewShareAccessTokenFromReq(req) : '';
     if (isOckitIndex(resolved)) {
       return res.send(renderSharedOckitSite(cfg, resolved, meta, accessToken));
@@ -6146,7 +6250,7 @@ const OCKIT_SHARE_PATH = OCKIT_FOLDER + '/index.html';
 const OCKIT_ASSET = /\.(?:html?|css|js|mjs|json|png|jpe?g|gif|webp|svg|avif|bmp|ico|mp3|wav|ogg|oga|m4a|aac|mp4|m4v|webm|ogv|mov|woff2?|ttf|otf)$/i;
 
 function isOckitEditor(preview) {
-  return preview?.type === 'html-file' && /^editor\.html$/i.test(preview.filename)
+  return preview?.type === 'html-file' && OCKIT_EDITOR_FILE.test(preview.filename)
     && preview.text.includes('name="ockit-project-editor"');
 }
 
@@ -6167,7 +6271,7 @@ function getOckitRevision(item) {
 function ockitRelativePath(value) {
   if (typeof value !== 'string' || value !== normalizeRelativePath(value, '') ||
       value.split('/').some(part => !part || part.startsWith('.')) ||
-      /(^|\/)editor\.html$/i.test(value) || !OCKIT_ASSET.test(value)) {
+      OCKIT_EDITOR_FILE.test(path.posix.basename(value)) || !OCKIT_ASSET.test(value)) {
     throw new Error('網站附件路徑無效');
   }
   return value;
@@ -6223,6 +6327,104 @@ function discardOckitImageCaches(dir, name) {
     fs.rmSync(resolveUploadTargetPath(dir, path.posix.join(parent, cache, basename)), { force: true });
   }
 }
+
+function readTxtHub(collection, item) {
+  const file = path.join(collUploadDir(collection, item.id), OCKIT_FOLDER, 'data.js');
+  try { return parseHubData(fs.readFileSync(file, 'utf8')); } catch { return null; }
+}
+
+// 列出這個項目自己的 TXT 附件與目前的公開狀態（不含其他項目）。
+// item.txtRefs 讓集中頁用固定編號指向 TXT，檔案改名或移動後仍找得到。
+function listHubTxts(cfg, collection, item) {
+  const refs = Object.entries(item.txtRefs || {});
+  const files = getPreviewableFiles(item, collection, cfg)
+    .map((file, index) => ({ file, index }))
+    .filter(({ file }) => file.ext === '.txt' && fs.existsSync(file.abs))
+    .map(({ file, index }) => ({ file, index, path: String(file.relativePath || file.name || '').replace(/\\/g, '/').trim() }));
+  const keys = new Set(files.map(entry => entry.file.key));
+  return files.map(({ file, index, path: filePath }) => {
+    const id = (refs.find(([, ref]) => ref.key === file.key) ||
+      refs.find(([, ref]) => ref.path === filePath && !keys.has(ref.key)) || [''])[0];
+    const token = findExistingPreviewShareToken(cfg.previewShareLinks, {
+      collection, itemId: item.id, fileKey: file.key, relativePath: filePath
+    });
+    const share = getPreviewShareEntry(cfg, token);
+    return {
+      id, index, token, key: file.key, path: filePath,
+      name: file.name.replace(/\.txt$/i, ''),
+      shared: !!share?.enabled,
+      locked: !!share?.passwordHash
+    };
+  });
+}
+
+function remapTxtRefs(item, moves = []) {
+  let changed = false;
+  const byKey = new Map(moves.map(move => [move.fromFileKey, move]));
+  for (const ref of Object.values(item.txtRefs || {})) {
+    const move = byKey.get(ref.key);
+    if (!move) continue;
+    ref.key = move.toFileKey;
+    ref.path = move.toRelativePath;
+    changed = true;
+  }
+  return changed;
+}
+
+function hubTxtsResponse(req) {
+  const { collection, catalog, item } = req.ockitProject;
+  const cfg = readCfg();
+  const txts = listHubTxts(cfg, collection, item);
+  let dirty = false;
+  for (const txt of txts) {
+    if (!txt.id) txt.id = 't' + crypto.randomBytes(8).toString('hex');
+    const ref = item.txtRefs?.[txt.id];
+    if (ref?.key === txt.key && ref.path === txt.path) continue;
+    item.txtRefs = { ...item.txtRefs, [txt.id]: { key: txt.key, path: txt.path } };
+    dirty = true;
+  }
+  if (dirty) saveCat(catalog, collection);
+  return {
+    canPublish: hasRolePermission(req.authUser, 'createPreviewShare', collection),
+    canUnpublish: req.authUser?.role === 'owner',
+    txts: txts.map(({ id, index, name, path, shared, locked }) => ({
+      id, name, path, shared, locked,
+      openUrl: withCollection(`/preview-open/${encodeURIComponent(item.id)}/${index}`, collection)
+    }))
+  };
+}
+
+app.get('/api/items/:id/hub-txts', auth, ockitProject, (req, res) => {
+  try {
+    res.setHeader('Cache-Control', 'no-store');
+    return res.json(hubTxtsResponse(req));
+  } catch (error) { return res.status(400).json({ error: error.message }); }
+});
+
+app.put('/api/items/:id/hub-txts', auth, ockitProject, (req, res) => {
+  try {
+    const { collection, item } = req.ockitProject;
+    const { ids, shared } = req.body || {};
+    if (!Array.isArray(ids) || !ids.length || typeof shared !== 'boolean') return res.status(400).json({ error: '資料格式不正確。' });
+    if (shared && !hasRolePermission(req.authUser, 'createPreviewShare', collection)) {
+      return res.status(403).json({ error: '你沒有建立預覽分享的權限。' });
+    }
+    if (!shared && req.authUser?.role !== 'owner') return res.status(403).json({ error: '只有站主可以取消公開。' });
+    const cfg = readCfg();
+    const txts = new Map(listHubTxts(cfg, collection, item).filter(txt => txt.id).map(txt => [txt.id, txt]));
+    if (!ids.every(id => txts.has(id))) return res.status(404).json({ error: '找不到這個 TXT 附件，請重新開啟編輯器。' });
+    for (const id of ids) {
+      const txt = txts.get(id);
+      if (shared && !txt.shared) {
+        enablePreviewShare(cfg, { collection, itemId: item.id, fileKey: txt.key, relativePath: txt.path });
+      } else if (!shared && txt.shared) {
+        cfg.previewShareLinks[txt.token] = { ...cfg.previewShareLinks[txt.token], enabled: false };
+      }
+    }
+    saveCfg(cfg);
+    return res.json(hubTxtsResponse(req));
+  } catch (error) { return res.status(400).json({ error: error.message }); }
+});
 
 app.get('/api/items/:id/ockit-site', auth, ockitProject, (req, res) => {
   const { item } = req.ockitProject;
@@ -6359,9 +6561,9 @@ function renderOckitEditorPreview(html, saveUrl, hostUrl) {
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>角色頁面編輯器</title>
+  <title>${/name="ockit-project-editor"\s+content="txt-hub"/.test(html) ? 'TXT 集中頁編輯器' : '角色頁面編輯器'}</title>
   <style>body{margin:0}iframe{display:block;width:100%;height:100vh;border:0}</style>
-  <script src="/ockit-host.js?v=4"></script>
+  <script src="/ockit-host.js?v=5"></script>
 </head>
 <body>
   <script>
@@ -6423,6 +6625,7 @@ app.get('/api/preview-share/:token/site/:access/*', async (req, res, next) => {
   const entry = getOckitEntry(item);
   const name = req.params[0] === 'index.html' ? entry : req.params[0];
   if (!item.ockitSite?.paths?.includes(name) || !fs.existsSync(path.join(root, entry))) return res.sendStatus(404);
+  const hub = name === 'data.js' ? readTxtHub(share.collection, item) : null;
   const isImage = getPreviewMediaMimeType(getExt(name)).startsWith('image/');
   const revision = getOckitRevision(item);
   const freshImage = isImage && revision && req.query.rev === revision && !share.passwordHash;
@@ -6434,6 +6637,11 @@ app.get('/api/preview-share/:token/site/:access/*', async (req, res, next) => {
   res.setHeader('Referrer-Policy', 'no-referrer');
   res.setHeader('X-Content-Type-Options', 'nosniff');
   res.setHeader('Content-Security-Policy', 'sandbox allow-scripts allow-popups');
+  if (hub) {
+    const shared = new Map(listHubTxts(cfg, share.collection, item)
+      .filter(txt => txt.id && txt.shared).map(txt => [txt.id, txt]));
+    return res.type('application/javascript').send(serializeHubData(publicHubData(hub, shared)));
+  }
   try {
     const key = path.relative(UPLOADS, path.join(root, name)).split(path.sep).join('/');
     if (await sendOckitThumbnail(req, res, key)) return;
@@ -6663,7 +6871,17 @@ app.put('/api/preview/:id/:index', auth, (req, res) => {
     if (hasSubmittedTocState && !submittedTocState) {
       return res.status(400).json({ error: '目錄資料格式不正確。' });
     }
+    // 要在檔案改名前讀取公開連結；改名後 readCfg() 會把找不到檔案的連結清掉。
+    const shareCfg = readCfg();
     const renamedFile = renameTxtPreviewFile(collection, item, file, req.body?.filename);
+    const renamedEntry = normalizeDownloadFiles(item).find(entry => entry.key === renamedFile.key);
+    const shareMoves = renamedFile.key === file.key ? [] : [{
+      fromFileKey: file.key,
+      fromRelativePath: String(file.relativePath || file.name || '').replace(/\\/g, '/').trim(),
+      toFileKey: renamedFile.key,
+      toRelativePath: String(renamedEntry?.relativePath || renamedFile.name).replace(/\\/g, '/').trim()
+    }];
+    remapTxtRefs(item, shareMoves);
     const requestedEncoding = normalizeTextEncodingChoice(req.body?.encoding);
     const sourceMeta = readTextFile(renamedFile.abs, requestedEncoding);
     const nextText = typeof req.body?.text === 'string' ? req.body.text : '';
@@ -6699,6 +6917,7 @@ app.put('/api/preview/:id/:index', auth, (req, res) => {
       savedBy: req.authUser?.username || ''
     };
     saveCat(cat, collection);
+    if (remapPreviewShareFileLocations(shareCfg, collection, item.id, shareMoves)) writeJSON(CFG_FILE, shareCfg);
     return res.json({
       ok: true,
       filename: renamedFile.name,
@@ -7625,6 +7844,7 @@ app.post('/api/items/:id/file', auth, upload.fields([
       };
     }).filter(Boolean);
     if (remapPreviewShareFileLocations(shareCfg, collection, req.params.id, shareFileMoves)) writeJSON(CFG_FILE, shareCfg);
+    if (remapTxtRefs(it, shareFileMoves)) saveCat(cat, collection);
     cleanupPreviewShareLinksInConfig(shareCfg);
     res.json({ ok: true, item: it });
   } catch (e) { res.status(500).json({ error: e.message }); }
