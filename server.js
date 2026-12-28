@@ -3295,7 +3295,7 @@ function renderTextPreviewPage(item, file, text, options = {}) {
   const metaHtml = formatReadOnlyMeta({
     createdAtLabel: canEditTxt ? (options.createdAtLabel || '') : '',
     canEditCreatedAt: isTxt && canEditTxt && !!options.createdAtUrl,
-    updatedAtLabel: options.updatedAtLabel || '',
+    updatedAtLabel: isTxt && !canEditTxt ? String(options.updatedAtLabel || '').slice(0, 10) : (options.updatedAtLabel || ''),
     updatedByLabel: options.updatedByLabel || ''
   });
   const noContextMenuScript = options.disableContextMenu ? `\n  ${getNoContextMenuScript()}` : '';
