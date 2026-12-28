@@ -6052,8 +6052,17 @@ function renderSharedTxtHub(cfg, { item, share }, meta, src, icon, hub) {
     })();</script>`, icon);
 }
 
-// 從集中頁開啟的 TXT（含密碼頁）才會出現返回按鈕；直接貼上網址開啟時沒有。
-const makeHubReturnScript = (floating = false) => `<script>(() => {
+// 團錄編輯器的匯出檔含可供匯入的 JSON 資料，以及專用的閱覽版 topbar。
+// 一般 HTML、CCF 原始團錄及編輯器本身不符合此格式，不注入返回介面。
+function isTrpgReadOnlyHtml(html) {
+  if (typeof html !== 'string') return false;
+  return /<script\b(?=[^>]*\sid\s*=\s*["']trpg-editor-meta["'])(?=[^>]*\stype\s*=\s*["']application\/json["'])[^>]*>/i.test(html) &&
+    /<div\b[^>]*\sid\s*=\s*["']topbar["'][^>]*>/i.test(html) &&
+    /<button\b[^>]*\sid\s*=\s*["']tth["'][^>]*>/i.test(html);
+}
+
+// 從集中頁開啟的 TXT／團錄閱覽版（含密碼頁）才會出現返回按鈕。
+const makeHubReturnScript = (trpgViewer = false) => `<script>(() => {
   let from;
   try { from = JSON.parse(sessionStorage.getItem('txt-hub-from')); } catch {}
   if (!from || from.path !== location.pathname) return;
@@ -6075,9 +6084,23 @@ const makeHubReturnScript = (floating = false) => `<script>(() => {
   button.className = 'action-btn';
   button.textContent = '返回集中頁';
   button.addEventListener('click', back);
-  if (${floating}) {
-    button.style.cssText = 'position:fixed;top:12px;left:12px;z-index:2147483647;padding:8px 12px;color:#2b2b2b;background:#fff;border:1px solid #bbb;border-radius:6px;font:14px system-ui,sans-serif;cursor:pointer;box-shadow:0 2px 8px #0002';
-    (document.body || document.documentElement).append(button);
+  if (${trpgViewer}) {
+    const topbar = document.getElementById('topbar');
+    const theme = document.getElementById('tth');
+    if (!topbar || theme?.parentElement !== topbar || document.getElementById('txt-hub-return-btn')) return;
+    button.id = 'txt-hub-return-btn';
+    button.className = 'tbtn';
+    button.innerHTML = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" width="13" height="13" aria-hidden="true"><polyline points="15 18 9 12 15 6"/></svg><span>返回集中頁</span>';
+    theme.before(button);
+    // 手機版的主題及目錄位於功能選單，沿用同一選單的按鈕樣式與順序。
+    const mobileTheme = document.getElementById('vw-theme-menu-label')?.closest('button');
+    if (mobileTheme && topbar.contains(mobileTheme)) {
+      const mobileButton = button.cloneNode(true);
+      mobileButton.id = 'txt-hub-return-mobile-btn';
+      mobileButton.className = 'vw-mobile-menu-item';
+      mobileButton.addEventListener('click', back);
+      mobileTheme.before(mobileButton);
+    }
   } else {
     const actions = document.querySelector('.actions');
     if (actions) actions.prepend(button);
@@ -6085,10 +6108,10 @@ const makeHubReturnScript = (floating = false) => `<script>(() => {
   }
 })();</script>`;
 const HUB_RETURN_SCRIPT = makeHubReturnScript();
-const HUB_HTML_RETURN_SCRIPT = makeHubReturnScript(true);
-function addHubHtmlReturn(html) {
+const HUB_TRPG_RETURN_SCRIPT = makeHubReturnScript(true);
+function addHubTrpgReturn(html) {
   const end = html.toLowerCase().lastIndexOf('</body>');
-  return end < 0 ? html + HUB_HTML_RETURN_SCRIPT : html.slice(0, end) + HUB_HTML_RETURN_SCRIPT + html.slice(end);
+  return end < 0 ? html + HUB_TRPG_RETURN_SCRIPT : html.slice(0, end) + HUB_TRPG_RETURN_SCRIPT + html.slice(end);
 }
 
 async function sendResolvedPreview(res, item, preview, previewIndex, options = {}) {
@@ -6243,14 +6266,16 @@ app.get('/preview-share/:token', async (req, res) => {
     const meta = getPreviewShareMeta(req, cfg, resolved);
     res.setHeader('Content-Type', 'text/html; charset=utf-8');
     if (access.requiresPassword) meta.accessScript = access.ok ? SHARE_UNLOCKED_SCRIPT : SHARE_LOCKED_SCRIPT;
+    const isTrpgViewer = resolved.preview.type === 'html-file' && isTrpgReadOnlyHtml(resolved.preview.text);
     if (!access.ok) return res.send(renderPreviewSharePassword(req.params.token, getPublicShareSiteSlug(cfg), meta,
-      ['.txt', '.html', '.htm'].includes(resolved.preview.file?.ext) ? HUB_RETURN_SCRIPT : ''));
+      resolved.preview.file?.ext === '.txt' || isTrpgViewer ? HUB_RETURN_SCRIPT : ''));
     const accessToken = access.requiresPassword ? getPreviewShareAccessTokenFromReq(req) : '';
     if (isOckitIndex(resolved)) {
       return res.send(renderSharedOckitSite(cfg, resolved, meta, accessToken));
     }
     if (resolved.preview.type === 'html-file') {
-      return res.send(addHubHtmlReturn(addPreviewShareMetadata(applyNoContextMenuToHtml(resolved.preview.text), meta)));
+      const html = addPreviewShareMetadata(applyNoContextMenuToHtml(resolved.preview.text), meta);
+      return res.send(isTrpgViewer ? addHubTrpgReturn(html) : html);
     }
     if (resolved.preview.type === 'media' || resolved.preview.type === 'pdf') {
       const url = getPublicPreviewContentUrl(cfg, req.params.token, accessToken);
