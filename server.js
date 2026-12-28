@@ -3381,11 +3381,11 @@ function renderTextPreviewPage(item, file, text, options = {}) {
     .filename-input{width:100%;margin:0;padding:0;border:none;background:transparent;color:var(--text);font:inherit;font-size:28px;line-height:1.32;font-weight:700;letter-spacing:.01em;outline:none}
     .meta-times{display:flex;align-items:center;gap:10px;flex-wrap:wrap;margin-top:18px;font-size:15px;color:var(--muted)}
     .meta-times time,.meta-times #updatedByWrap,.meta-times #updatedByText{display:inline;white-space:nowrap}
-    .created-at-trigger{position:relative;display:inline;padding:0;border:0;background:transparent;color:inherit;font:inherit;white-space:nowrap;cursor:pointer}
+    .created-at-trigger{position:relative;display:inline;padding:0;border:0;background:transparent;color:inherit;font:inherit;white-space:nowrap;cursor:help}
     .created-at-trigger:focus-visible{outline:1px solid var(--link);outline-offset:4px;border-radius:3px}
     .meta-dot{width:3px;height:3px;border-radius:999px;background:currentColor;opacity:.55}
     @media (min-width: 721px){
-      #updatedAtText[data-created-at]{position:relative}
+      #updatedAtText[data-created-at]{position:relative;cursor:help}
       #updatedAtText[data-created-at]::after{content:attr(data-created-at);position:absolute;left:50%;bottom:calc(100% + 9px);z-index:20;padding:7px 10px;border-radius:8px;background:var(--text);color:var(--bg);box-shadow:0 8px 24px rgba(0,0,0,.2);font-size:12px;line-height:1.35;white-space:nowrap;pointer-events:none;opacity:0;transform:translate(-50%,4px);transition:opacity .16s ease,transform .16s ease}
       #updatedAtText[data-created-at]:hover::after{opacity:1;transform:translate(-50%,0)}
     }
@@ -3519,6 +3519,12 @@ function renderTextPreviewPage(item, file, text, options = {}) {
     #createdAtDialog::backdrop{background:rgba(0,0,0,.65)}
     #createdAtDialog input{color-scheme:light}
     html[data-theme="dark"] #createdAtDialog input{color-scheme:dark}
+    .created-at-field{position:relative;display:flex;align-items:center;gap:8px}
+    .created-at-field #createdAtInput{flex:1;min-width:0}
+    .created-at-field #createdAtPick{flex:none;align-self:stretch;border:1px solid var(--line);border-radius:12px;padding:0 12px;background:var(--panel);color:var(--text);font:inherit;cursor:pointer}
+    .created-at-field #createdAtPicker{position:absolute;right:0;bottom:0;width:1px;height:1px;padding:0;border:0;opacity:0;pointer-events:none}
+    .created-at-field.is-native-fallback{flex-wrap:wrap}
+    .created-at-field.is-native-fallback #createdAtPicker{position:static;width:100%;height:auto;padding:10px 12px;border:1px solid var(--line);opacity:1;pointer-events:auto}
     #createdAtDialog .modal-actions button{font-size:14px;padding:8px 12px}
     #createdAtDialog .modal-actions button:disabled{opacity:.55;cursor:default}
     #createdAtError{color:#a33d2d;margin-top:8px}
@@ -3646,7 +3652,7 @@ function renderTextPreviewPage(item, file, text, options = {}) {
   ${isTxt && canEditTxt && options.createdAtUrl ? `<dialog id="createdAtDialog" class="modal-card" aria-labelledby="createdAtTitle">
     <form id="createdAtForm">
       <h3 id="createdAtTitle">建立時間</h3>
-      <div class="find-grid"><label>日期<input type="date" id="createdAtInput" min="0001-01-01" max="9999-12-31" required></label></div>
+      <div class="find-grid"><label for="createdAtInput">日期</label><div class="created-at-field"><input type="text" id="createdAtInput" inputmode="numeric" placeholder="YYYY-MM-DD" maxlength="10" autocomplete="off" required><button type="button" id="createdAtPick" aria-label="開啟日曆">日曆</button><input type="date" id="createdAtPicker" min="0001-01-01" max="9999-12-31" tabindex="-1" aria-label="日曆日期"></div></div>
       <p id="createdAtError" role="alert" hidden></p>
       <div class="modal-actions"><button type="button" id="createdAtReset">還原</button><button type="button" id="createdAtCancel">取消</button><button type="submit">儲存</button></div>
     </form>
@@ -3654,11 +3660,39 @@ function renderTextPreviewPage(item, file, text, options = {}) {
   <script>(() => {
     const trigger = document.getElementById('updatedAtText'), dialog = document.getElementById('createdAtDialog');
     const form = document.getElementById('createdAtForm'), input = document.getElementById('createdAtInput'), error = document.getElementById('createdAtError');
+    const picker = document.getElementById('createdAtPicker'), pick = document.getElementById('createdAtPick');
     if (!trigger || !dialog || !form || !input) return;
     let busy = false;
+    function normalizeInputDate(value) {
+      const raw = String(value || '').trim();
+      const date = /^[0-9]{8}$/.test(raw) ? raw.slice(0,4)+'-'+raw.slice(4,6)+'-'+raw.slice(6,8) : raw.replaceAll('/','-');
+      if (!/^[0-9]{4}-[0-9]{2}-[0-9]{2}$/.test(date) || date.startsWith('0000-')) return '';
+      const parsed = new Date(date+'T00:00:00.000Z');
+      return Number.isFinite(parsed.getTime()) && parsed.toISOString().slice(0,10) === date ? date : '';
+    }
+    input.addEventListener('input', () => {
+      input.setCustomValidity('');
+      const normalized = normalizeInputDate(input.value);
+      if (normalized) picker.value = normalized;
+    });
+    pick.addEventListener('click', () => {
+      picker.value = normalizeInputDate(input.value) || trigger.dataset.createdDate || '';
+      try { picker.showPicker(); } catch {
+        picker.parentElement.classList.add('is-native-fallback');
+        picker.tabIndex = 0;
+        picker.focus();
+      }
+    });
+    picker.addEventListener('change', () => {
+      if (!picker.value) return;
+      input.value = picker.value;
+      input.setCustomValidity('');
+    });
     trigger.addEventListener('click', () => {
       if (dialog.open) return;
       input.value = trigger.dataset.createdDate || '';
+      picker.value = input.value;
+      input.setCustomValidity('');
       error.hidden = true;
       dialog.showModal();
     });
@@ -3688,7 +3722,13 @@ function renderTextPreviewPage(item, file, text, options = {}) {
         controls.forEach(control => { control.disabled = false; });
       }
     }
-    form.addEventListener('submit', event => { event.preventDefault(); if (form.reportValidity()) updateDate(input.value); });
+    form.addEventListener('submit', event => {
+      event.preventDefault();
+      const normalized = normalizeInputDate(input.value);
+      if (!normalized) { input.setCustomValidity('請輸入有效日期，例如 20261229。'); input.reportValidity(); return; }
+      input.value = normalized;
+      updateDate(normalized);
+    });
     document.getElementById('createdAtReset').addEventListener('click', () => updateDate(null));
   })();</script>` : ''}
   ${isTxt ? `<div class="modal floating-modal" id="tocModal" aria-hidden="true"><div class="modal-bg" id="tocModalBg"></div><section class="floating-window toc-window" id="tocWindow" role="dialog" aria-labelledby="tocModalTitle"><div class="toc-resize-handle" id="tocResizeHandle" role="separator" aria-label="調整目錄寬度" aria-orientation="vertical" tabindex="0"></div><div class="window-head" id="tocDragHandle"><h3 id="tocModalTitle">目錄</h3><button type="button" class="window-close" id="tocCloseBtn" aria-label="關閉" data-shortcut="Esc">×</button></div><div class="window-body"><div id="tocEmpty" class="toc-empty" style="display:none">目前沒有可跳轉的目錄項目。</div><div id="tocList" class="toc-list"></div><div id="tocSaveStatus" class="toc-save-status" role="status" hidden></div><div class="modal-actions toc-actions" style="margin-top:14px"><button type="button" id="tocClearBtn">清空</button><button type="button" id="tocRefreshBtn">掃描</button>${canEditTxt ? `<button type="button" id="tocAddBtn">新增目前段落</button>` : ''}</div></div></section></div>` : ''}
