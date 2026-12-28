@@ -2744,9 +2744,16 @@ function getTextEditMeta(item, fileKey, absPath) {
   const savedByUser = savedById ? getAuthUserById(cfg, savedById) : null;
   return {
     createdAt: fileTimes.createdAt,
+    createdAtLabel: normalizeTextCreatedAtDate(savedMeta?.createdAtDate) || formatDateTimeToSecond(fileTimes.createdAt).slice(0, 10),
     savedAt: Number.isNaN(savedAt?.getTime?.()) ? fileTimes.updatedAt : savedAt,
     savedBy: savedByUser?.username || (typeof savedMeta?.savedBy === 'string' ? savedMeta.savedBy.trim() : '')
   };
+}
+
+function normalizeTextCreatedAtDate(value) {
+  if (typeof value !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(value) || value.startsWith('0000-')) return '';
+  const date = new Date(`${value}T00:00:00.000Z`);
+  return Number.isFinite(date.getTime()) && date.toISOString().slice(0, 10) === value ? value : '';
 }
 
 function getTextHistoryPath(collection, itemId, fileKey) {
@@ -2933,7 +2940,7 @@ function formatReadOnlyMeta(options = {}) {
   const updatedByLabel = escapeXml(options.updatedByLabel || '');
   if (!updatedAtLabel && !updatedByLabel) return '';
   return `<div class="meta-times">
-    <time id="updatedAtText"${createdAtLabel ? ` data-created-at="建立時間：${createdAtLabel}"` : ''}>${updatedAtLabel}</time>
+    ${options.canEditCreatedAt && createdAtLabel ? `<button type="button" id="updatedAtText" class="created-at-trigger" data-created-date="${createdAtLabel}" data-created-at="建立時間：${createdAtLabel}" aria-label="修改建立時間" aria-haspopup="dialog">${updatedAtLabel}</button>` : `<time id="updatedAtText"${createdAtLabel ? ` data-created-at="建立時間：${createdAtLabel}"` : ''}>${updatedAtLabel}</time>`}
     <span class="meta-dot" id="updatedDot"${updatedAtLabel && updatedByLabel ? '' : ' style="display:none"'} aria-hidden="true"></span>
     <span id="updatedByWrap"${updatedByLabel ? '' : ' style="display:none"'}><span id="updatedByText">${updatedByLabel}</span></span>
   </div>`;
@@ -3287,6 +3294,7 @@ function renderTextPreviewPage(item, file, text, options = {}) {
   });
   const metaHtml = formatReadOnlyMeta({
     createdAtLabel: canEditTxt ? (options.createdAtLabel || '') : '',
+    canEditCreatedAt: isTxt && canEditTxt && !!options.createdAtUrl,
     updatedAtLabel: options.updatedAtLabel || '',
     updatedByLabel: options.updatedByLabel || ''
   });
@@ -3373,9 +3381,11 @@ function renderTextPreviewPage(item, file, text, options = {}) {
     .filename-input{width:100%;margin:0;padding:0;border:none;background:transparent;color:var(--text);font:inherit;font-size:28px;line-height:1.32;font-weight:700;letter-spacing:.01em;outline:none}
     .meta-times{display:flex;align-items:center;gap:10px;flex-wrap:wrap;margin-top:18px;font-size:15px;color:var(--muted)}
     .meta-times time,.meta-times #updatedByWrap,.meta-times #updatedByText{display:inline;white-space:nowrap}
+    .created-at-trigger{position:relative;display:inline;padding:0;border:0;background:transparent;color:inherit;font:inherit;white-space:nowrap;cursor:pointer}
+    .created-at-trigger:focus-visible{outline:1px solid var(--link);outline-offset:4px;border-radius:3px}
     .meta-dot{width:3px;height:3px;border-radius:999px;background:currentColor;opacity:.55}
     @media (min-width: 721px){
-      #updatedAtText[data-created-at]{position:relative;cursor:help}
+      #updatedAtText[data-created-at]{position:relative}
       #updatedAtText[data-created-at]::after{content:attr(data-created-at);position:absolute;left:50%;bottom:calc(100% + 9px);z-index:20;padding:7px 10px;border-radius:8px;background:var(--text);color:var(--bg);box-shadow:0 8px 24px rgba(0,0,0,.2);font-size:12px;line-height:1.35;white-space:nowrap;pointer-events:none;opacity:0;transform:translate(-50%,4px);transition:opacity .16s ease,transform .16s ease}
       #updatedAtText[data-created-at]:hover::after{opacity:1;transform:translate(-50%,0)}
     }
@@ -3505,6 +3515,13 @@ function renderTextPreviewPage(item, file, text, options = {}) {
     .format-action-btn-wide{grid-column:1 / -1}
     .modal-actions{display:flex;justify-content:flex-end;gap:10px;flex-wrap:wrap;margin-top:18px}
     .modal-actions button{border:1px solid var(--line);background:transparent;color:var(--text);border-radius:999px;padding:8px 14px;font:inherit;cursor:pointer}
+    #createdAtDialog{width:min(92vw,320px);margin:auto;color:var(--text)}
+    #createdAtDialog::backdrop{background:rgba(0,0,0,.65)}
+    #createdAtDialog input{color-scheme:light}
+    html[data-theme="dark"] #createdAtDialog input{color-scheme:dark}
+    #createdAtDialog .modal-actions button{font-size:14px;padding:8px 12px}
+    #createdAtDialog .modal-actions button:disabled{opacity:.55;cursor:default}
+    #createdAtError{color:#a33d2d;margin-top:8px}
     .confirm-actions{display:flex;justify-content:flex-end;gap:10px;flex-wrap:wrap;margin-top:18px}
     .confirm-actions button{border:1px solid var(--line);background:transparent;color:var(--text);border-radius:999px;padding:8px 14px;font:inherit;cursor:pointer}
     .confirm-actions .confirm-danger{background:var(--text);border-color:var(--text);color:var(--bg)}
@@ -3626,6 +3643,54 @@ function renderTextPreviewPage(item, file, text, options = {}) {
     ${isTxt && !canEditTxt ? `<script id="txtSourceData" type="application/json">${JSON.stringify(normalizedText).replace(/</g, '\\u003c').replace(/>/g, '\\u003e').replace(/&/g, '\\u0026')}</script>` : ''}
     <div class="footer">${canEditTxt ? 'Editable preview.' : 'Read-only preview.'}</div>
   </main>
+  ${isTxt && canEditTxt && options.createdAtUrl ? `<dialog id="createdAtDialog" class="modal-card" aria-labelledby="createdAtTitle">
+    <form id="createdAtForm">
+      <h3 id="createdAtTitle">建立時間</h3>
+      <div class="find-grid"><label>日期<input type="date" id="createdAtInput" min="0001-01-01" max="9999-12-31" required></label></div>
+      <p id="createdAtError" role="alert" hidden></p>
+      <div class="modal-actions"><button type="button" id="createdAtReset">還原</button><button type="button" id="createdAtCancel">取消</button><button type="submit">儲存</button></div>
+    </form>
+  </dialog>
+  <script>(() => {
+    const trigger = document.getElementById('updatedAtText'), dialog = document.getElementById('createdAtDialog');
+    const form = document.getElementById('createdAtForm'), input = document.getElementById('createdAtInput'), error = document.getElementById('createdAtError');
+    if (!trigger || !dialog || !form || !input) return;
+    let busy = false;
+    trigger.addEventListener('click', () => {
+      if (dialog.open) return;
+      input.value = trigger.dataset.createdDate || '';
+      error.hidden = true;
+      dialog.showModal();
+    });
+    dialog.addEventListener('cancel', event => { if (busy) event.preventDefault(); });
+    document.getElementById('createdAtCancel').addEventListener('click', () => { if (!busy) dialog.close(); });
+    async function updateDate(createdAtDate) {
+      if (busy) return;
+      busy = true;
+      error.hidden = true;
+      const controls = Array.from(form.querySelectorAll('button,input'));
+      controls.forEach(control => { control.disabled = true; });
+      try {
+        const response = await fetch(${JSON.stringify(options.createdAtUrl)}, {
+          method: 'PUT', headers: { 'Content-Type': 'application/json', 'Authorization': 'Bearer ' + (localStorage.getItem('adm-token') || '') },
+          body: JSON.stringify({ createdAtDate })
+        });
+        const data = await response.json().catch(() => ({}));
+        if (!response.ok || !data.createdAtLabel) throw new Error(data.error || '建立時間儲存失敗。');
+        trigger.dataset.createdDate = data.createdAtLabel;
+        trigger.dataset.createdAt = '建立時間：' + data.createdAtLabel;
+        dialog.close();
+      } catch (err) {
+        error.textContent = err.message || '建立時間儲存失敗。';
+        error.hidden = false;
+      } finally {
+        busy = false;
+        controls.forEach(control => { control.disabled = false; });
+      }
+    }
+    form.addEventListener('submit', event => { event.preventDefault(); if (form.reportValidity()) updateDate(input.value); });
+    document.getElementById('createdAtReset').addEventListener('click', () => updateDate(null));
+  })();</script>` : ''}
   ${isTxt ? `<div class="modal floating-modal" id="tocModal" aria-hidden="true"><div class="modal-bg" id="tocModalBg"></div><section class="floating-window toc-window" id="tocWindow" role="dialog" aria-labelledby="tocModalTitle"><div class="toc-resize-handle" id="tocResizeHandle" role="separator" aria-label="調整目錄寬度" aria-orientation="vertical" tabindex="0"></div><div class="window-head" id="tocDragHandle"><h3 id="tocModalTitle">目錄</h3><button type="button" class="window-close" id="tocCloseBtn" aria-label="關閉" data-shortcut="Esc">×</button></div><div class="window-body"><div id="tocEmpty" class="toc-empty" style="display:none">目前沒有可跳轉的目錄項目。</div><div id="tocList" class="toc-list"></div><div id="tocSaveStatus" class="toc-save-status" role="status" hidden></div><div class="modal-actions toc-actions" style="margin-top:14px"><button type="button" id="tocClearBtn">清空</button><button type="button" id="tocRefreshBtn">掃描</button>${canEditTxt ? `<button type="button" id="tocAddBtn">新增目前段落</button>` : ''}</div></div></section></div>` : ''}
   ${isTxt && canEditTxt ? `<div class="modal floating-modal" id="formatModal" aria-hidden="true"><div class="modal-bg" id="formatModalBg"></div><section class="floating-window format-modal-card" id="formatWindow" role="dialog" aria-labelledby="formatModalTitle"><div class="window-head" id="formatDragHandle"><h3 id="formatModalTitle">格式化排版</h3><button type="button" class="window-close" id="formatCloseBtn" aria-label="關閉" data-shortcut="Esc">×</button></div><div class="window-body"><div class="encoding-field"><label for="encodingToggleBtn">切換編碼</label><div class="encoding-menu-wrap"><button type="button" id="encodingToggleBtn" class="encoding-toggle" aria-haspopup="true" aria-expanded="false" aria-controls="encodingMenu"><span id="encodingToggleLabel">${escapeXml(getEncodingToggleLabel(selectedEncoding))}</span><span class="encoding-toggle-caret" aria-hidden="true">▾</span></button><select id="encodingSelect" class="encoding-select" aria-label="TXT 編碼" tabindex="-1">${encodingOptionsHtml}</select><div id="encodingMenu" class="encoding-menu" role="menu">${encodingMenuHtml}</div></div></div><div class="encoding-field display-mode-field"><label for="displayModeToggleBtn">顯示模式</label><div class="encoding-menu-wrap"><button type="button" id="displayModeToggleBtn" class="encoding-toggle" aria-haspopup="true" aria-expanded="false" aria-controls="displayModeMenu"><span id="displayModeToggleLabel">Markdown 模式</span><span class="encoding-toggle-caret" aria-hidden="true">▾</span></button><div id="displayModeMenu" class="encoding-menu" role="menu" aria-label="顯示模式"><button type="button" class="encoding-menu-item is-active" data-display-mode="markdown" role="menuitemradio" aria-checked="true">Markdown 模式</button><button type="button" class="encoding-menu-item" data-display-mode="plain" role="menuitemradio" aria-checked="false">純文字模式</button></div></div></div><div class="format-grid"><button type="button" class="format-action-btn format-action-btn-wide" data-action="open_toc" data-shortcut="Ctrl+J">目錄</button><button type="button" class="format-action-btn format-action-btn-wide" data-action="find_replace" data-shortcut="Ctrl+H">尋找與取代</button><button type="button" class="format-action-btn" data-action="indent_add">插入段首縮排</button><button type="button" class="format-action-btn" data-action="indent_remove">去除段首縮排</button><button type="button" class="format-action-btn" data-action="add_blank_line">在段落與段落間新增一個空行</button><button type="button" class="format-action-btn" data-action="trim_blank_lines">去除段落與段落間所有的空行</button><button type="button" class="format-action-btn" data-action="punct_fullwidth">半形符號轉全形符號</button><button type="button" class="format-action-btn" data-action="cn_to_twp">简体中文 轉 繁體中文</button><button type="button" class="format-action-btn" data-action="t_to_cn">繁體中文 轉 简体中文</button><button type="button" class="format-action-btn" data-action="cjk_spacing">在中英文之間插入空白</button></div></div></section></div>` : ''}
   ${isTxt && canEditTxt ? `<div class="modal floating-modal" id="findReplaceModal" aria-hidden="true"><div class="modal-bg" id="findReplaceModalBg"></div><section class="floating-window" id="findReplaceWindow" role="dialog" aria-labelledby="findReplaceTitle"><div class="window-head" id="findDragHandle"><h3 id="findReplaceTitle">尋找與取代</h3><button type="button" class="window-close" id="findReplaceCloseBtn" aria-label="關閉" data-shortcut="Esc">×</button></div><div class="window-body"><div class="find-grid"><label>尋找<input id="findInput" type="text" autocomplete="off" spellcheck="false"></label><label>取代成<input id="replaceInput" type="text" autocomplete="off" spellcheck="false"></label></div><p id="findSummary" class="diff-empty" style="margin:10px 0 0">請先輸入要尋找的文字。</p><div class="modal-actions find-actions"><button type="button" id="findNextBtn">下一筆</button><button type="button" id="replaceOneBtn">取代</button><button type="button" id="replaceAllBtn">全取代</button></div>
@@ -6158,7 +6223,8 @@ async function sendResolvedPreview(res, item, preview, previewIndex, options = {
     : renderTextPreviewPage(item, preview.file, preview.text, {
         saveUrl: previewSavePath,
         historyUrl: previewHistoryPath,
-        createdAtLabel: textEditMeta ? formatDateTimeToSecond(textEditMeta.createdAt) : '',
+        createdAtLabel: textEditMeta?.createdAtLabel || '',
+        createdAtUrl: canEditTxt && textEditMeta ? withCollection(`/api/preview/${encodeURIComponent(item.id)}/${previewIndex}/created-at`, collection) : '',
         updatedAtLabel: textEditMeta ? formatDateTimeToSecond(textEditMeta.savedAt) : '',
         updatedByLabel: textEditMeta?.savedBy || '',
         selectedEncoding: preview.selectedEncoding || 'auto',
@@ -6955,6 +7021,7 @@ app.put('/api/preview/:id/:index', auth, (req, res) => {
       tocState: currentTocState
     });
     item.textEditMeta[renamedFile.key] = {
+      ...item.textEditMeta[renamedFile.key],
       savedAt: savedAt.toISOString(),
       savedById: req.authUser?.id || '',
       savedBy: req.authUser?.username || ''
@@ -6970,6 +7037,36 @@ app.put('/api/preview/:id/:index', auth, (req, res) => {
       updatedAtLabel: formatDateTimeToSecond(savedAt),
       updatedByLabel: req.authUser?.username || ''
     });
+  } catch (e) {
+    return res.status(500).json({ error: e.message });
+  }
+});
+
+app.put('/api/preview/:id/:index/created-at', auth, (req, res) => {
+  try {
+    const collection = getC(req);
+    if (!canEditTxtPreview(req.authUser, collection)) return res.status(403).json({ error: '你沒有編輯 TXT 的權限。' });
+    const collectionDenied = ensureCollectionAccessOrNull(collection, req.authUser?.role, readCfg());
+    if (collectionDenied) return res.status(403).json(collectionDenied);
+    const cat = readCat(collection);
+    const item = (cat.items || []).find(i => i.id === req.params.id);
+    if (!item) return res.status(404).json({ error: '找不到項目。' });
+    if (!canAccessItemByRole(item, req.authUser?.role)) return res.status(403).json({ error: '你沒有權限存取這個項目。' });
+    const file = getPreviewableFiles(item, collection)[Number(req.params.index) || 0];
+    if (!file || file.ext !== '.txt') return res.status(415).json({ error: '目前只支援修改 TXT 的建立時間。' });
+    if (!fs.existsSync(file.abs)) return res.status(404).json({ error: '找不到 TXT 檔案。' });
+    const requestedDate = req.body?.createdAtDate;
+    const createdAtDate = normalizeTextCreatedAtDate(requestedDate);
+    if (requestedDate !== null && !createdAtDate) return res.status(400).json({ error: '請輸入有效的日期。' });
+    item.textEditMeta = item.textEditMeta && typeof item.textEditMeta === 'object' ? item.textEditMeta : {};
+    const meta = { ...item.textEditMeta[file.key] };
+    if (createdAtDate) meta.createdAtDate = createdAtDate;
+    else delete meta.createdAtDate;
+    if (Object.keys(meta).length) item.textEditMeta[file.key] = meta;
+    else delete item.textEditMeta[file.key];
+    const createdAtLabel = createdAtDate || formatDateTimeToSecond(getFileTimeMeta(file.abs).createdAt).slice(0, 10);
+    saveCat(cat, collection);
+    return res.json({ ok: true, createdAtLabel });
   } catch (e) {
     return res.status(500).json({ error: e.message });
   }
