@@ -14,7 +14,7 @@ const iconv   = require('iconv-lite');
 const WordExtractor = require('word-extractor');
 const TxtFormat = require('./src/txt-format');
 const { parseProjectData, reconcilePreviewReferences } = require('./src/ockit-preview-refs');
-const { parseHubData, publicHubData, serializeHubData } = require('./src/txt-hub');
+const { parseHubData, publicHubData, serializeHubData, publicHubLinks } = require('./src/txt-hub');
 
 const app      = express();
 const PORT     = process.env.PORT || 3000;
@@ -5636,7 +5636,7 @@ function renderPreviewOpenShell(itemId, previewIndex, collection = 'scenario') {
       <p id="msg" role="status"></p>
     </div>
   </div>
-  <script src="/ockit-host.js?v=5"></script>
+  <script src="/ockit-host.js?v=6"></script>
   <script>
     (() => {
       const mode = localStorage.getItem('theme-mode') === 'dark' ? 'dark' : 'light';
@@ -5999,7 +5999,8 @@ function renderSharedOckitSite(cfg, resolved, meta, accessToken) {
     }
   }
   const src = JSON.stringify(url.href).replace(/</g, '\\u003c');
-  if (readTxtHub(share.collection, item)) return renderSharedTxtHub(cfg, resolved, meta, src, icon);
+  const hub = readTxtHub(share.collection, item);
+  if (hub) return renderSharedTxtHub(cfg, resolved, meta, src, icon, hub);
   return renderPreviewShareDocument(meta, 'body{margin:0}iframe{display:block;width:100%;height:100vh;border:0}',
     `<iframe id="site" title="角色頁" sandbox="allow-scripts allow-popups" referrerpolicy="no-referrer"></iframe>
     <script>document.getElementById('site').src = ${src} + location.hash;</script>`, icon);
@@ -6007,16 +6008,20 @@ function renderSharedOckitSite(cfg, resolved, meta, accessToken) {
 
 // 集中頁在隔離的 iframe 內執行，不能自行換頁：由外層確認是這個項目已公開的 TXT 後，
 // 才前往該 TXT 自己的公開網址。返回資訊只留在這個瀏覽器分頁，不寫進網址。
-function renderSharedTxtHub(cfg, { item, share }, meta, src, icon) {
+function renderSharedTxtHub(cfg, { item, share }, meta, src, icon, hub) {
   const urls = {};
-  for (const txt of listHubTxts(cfg, share.collection, item)) {
+  const files = listHubTxts(cfg, share.collection, item).filter(file => file.id && file.shared);
+  const visible = publicHubData(hub, new Map(files.map(file => [file.id, file])));
+  for (const txt of files) {
+    if (!Object.hasOwn(visible.txts, txt.id)) continue;
     if (txt.id && txt.shared) urls[txt.id] = buildPreviewSharePath(txt.token, cfg);
   }
   return renderPreviewShareDocument(meta, 'body{margin:0}iframe{display:block;width:100%;height:100vh;height:100dvh;border:0}',
-    `<iframe id="site" title="TXT 集中頁" sandbox="allow-scripts allow-popups" referrerpolicy="no-referrer"></iframe>
+    `<iframe id="site" title="TXT 集中頁" sandbox="allow-scripts allow-popups allow-downloads" referrerpolicy="no-referrer"></iframe>
     <script>(() => {
       const site = document.getElementById('site');
       const urls = ${JSON.stringify(urls).replace(/</g, '\\u003c')};
+      const links = ${JSON.stringify(publicHubLinks(visible)).replace(/</g, '\\u003c')};
       const read = key => { try { return JSON.parse(sessionStorage.getItem(key)); } catch { return null; } };
       const write = (key, value) => { try { sessionStorage.setItem(key, JSON.stringify(value)); } catch {} };
       const clear = () => { try { sessionStorage.removeItem('txt-hub-state'); } catch {} };
@@ -6034,6 +6039,11 @@ function renderSharedTxtHub(cfg, { item, share }, meta, src, icon) {
           write('txt-hub-from', { path: urls[message.id], hub: location.href });
           location.href = urls[message.id];
         }
+        if (message.type === 'txt-hub-open-url' && Object.prototype.hasOwnProperty.call(links, message.id)) {
+          write('txt-hub-state', { hub: location.pathname, state: message.state });
+          try { sessionStorage.removeItem('txt-hub-from'); } catch {}
+          location.href = links[message.id];
+        }
       });
       addEventListener('pageshow', event => {
         if (event.persisted) clear();
@@ -6043,7 +6053,7 @@ function renderSharedTxtHub(cfg, { item, share }, meta, src, icon) {
 }
 
 // 從集中頁開啟的 TXT（含密碼頁）才會出現返回按鈕；直接貼上網址開啟時沒有。
-const HUB_RETURN_SCRIPT = `<script>(() => {
+const makeHubReturnScript = (floating = false) => `<script>(() => {
   let from;
   try { from = JSON.parse(sessionStorage.getItem('txt-hub-from')); } catch {}
   if (!from || from.path !== location.pathname) return;
@@ -6065,10 +6075,21 @@ const HUB_RETURN_SCRIPT = `<script>(() => {
   button.className = 'action-btn';
   button.textContent = '返回集中頁';
   button.addEventListener('click', back);
-  const actions = document.querySelector('.actions');
-  if (actions) actions.prepend(button);
-  else document.querySelector('main')?.append(button);
+  if (${floating}) {
+    button.style.cssText = 'position:fixed;top:12px;left:12px;z-index:2147483647;padding:8px 12px;color:#2b2b2b;background:#fff;border:1px solid #bbb;border-radius:6px;font:14px system-ui,sans-serif;cursor:pointer;box-shadow:0 2px 8px #0002';
+    (document.body || document.documentElement).append(button);
+  } else {
+    const actions = document.querySelector('.actions');
+    if (actions) actions.prepend(button);
+    else document.querySelector('main')?.append(button);
+  }
 })();</script>`;
+const HUB_RETURN_SCRIPT = makeHubReturnScript();
+const HUB_HTML_RETURN_SCRIPT = makeHubReturnScript(true);
+function addHubHtmlReturn(html) {
+  const end = html.toLowerCase().lastIndexOf('</body>');
+  return end < 0 ? html + HUB_HTML_RETURN_SCRIPT : html.slice(0, end) + HUB_HTML_RETURN_SCRIPT + html.slice(end);
+}
 
 async function sendResolvedPreview(res, item, preview, previewIndex, options = {}) {
   const collection = options.collection || 'scenario';
@@ -6223,13 +6244,13 @@ app.get('/preview-share/:token', async (req, res) => {
     res.setHeader('Content-Type', 'text/html; charset=utf-8');
     if (access.requiresPassword) meta.accessScript = access.ok ? SHARE_UNLOCKED_SCRIPT : SHARE_LOCKED_SCRIPT;
     if (!access.ok) return res.send(renderPreviewSharePassword(req.params.token, getPublicShareSiteSlug(cfg), meta,
-      resolved.preview.file?.ext === '.txt' ? HUB_RETURN_SCRIPT : ''));
+      ['.txt', '.html', '.htm'].includes(resolved.preview.file?.ext) ? HUB_RETURN_SCRIPT : ''));
     const accessToken = access.requiresPassword ? getPreviewShareAccessTokenFromReq(req) : '';
     if (isOckitIndex(resolved)) {
       return res.send(renderSharedOckitSite(cfg, resolved, meta, accessToken));
     }
     if (resolved.preview.type === 'html-file') {
-      return res.send(addPreviewShareMetadata(applyNoContextMenuToHtml(resolved.preview.text), meta));
+      return res.send(addHubHtmlReturn(addPreviewShareMetadata(applyNoContextMenuToHtml(resolved.preview.text), meta)));
     }
     if (resolved.preview.type === 'media' || resolved.preview.type === 'pdf') {
       const url = getPublicPreviewContentUrl(cfg, req.params.token, accessToken);
@@ -6339,8 +6360,14 @@ function listHubTxts(cfg, collection, item) {
   const refs = Object.entries(item.txtRefs || {});
   const files = getPreviewableFiles(item, collection, cfg)
     .map((file, index) => ({ file, index }))
-    .filter(({ file }) => file.ext === '.txt' && fs.existsSync(file.abs))
-    .map(({ file, index }) => ({ file, index, path: String(file.relativePath || file.name || '').replace(/\\/g, '/').trim() }));
+    .filter(({ file }) => ['.txt', '.html', '.htm'].includes(file.ext) && fs.existsSync(file.abs))
+    .map(({ file, index }) => ({ file, index, path: String(file.relativePath || file.name || '').replace(/\\/g, '/').trim() }))
+    .filter(({ file, path: filePath }) => {
+      if (filePath.startsWith(OCKIT_FOLDER + '/')) return false;
+      if (file.ext === '.txt' || !OCKIT_EDITOR_FILE.test(file.name)) return true;
+      try { return !isOckitEditor({ type: 'html-file', filename: file.name, text: readTextFile(file.abs).text }); }
+      catch { return false; }
+    });
   const keys = new Set(files.map(entry => entry.file.key));
   return files.map(({ file, index, path: filePath }) => {
     const id = (refs.find(([, ref]) => ref.key === file.key) ||
@@ -6351,7 +6378,7 @@ function listHubTxts(cfg, collection, item) {
     const share = getPreviewShareEntry(cfg, token);
     return {
       id, index, token, key: file.key, path: filePath,
-      name: file.name.replace(/\.txt$/i, ''),
+      name: file.name.replace(/\.(?:txt|html?)$/i, ''), kind: file.ext === '.txt' ? 'txt' : 'html',
       shared: !!share?.enabled,
       locked: !!share?.passwordHash
     };
@@ -6387,8 +6414,8 @@ function hubTxtsResponse(req) {
   return {
     canPublish: hasRolePermission(req.authUser, 'createPreviewShare', collection),
     canUnpublish: req.authUser?.role === 'owner',
-    txts: txts.map(({ id, index, name, path, shared, locked }) => ({
-      id, name, path, shared, locked,
+    txts: txts.map(({ id, index, name, path, shared, locked, kind }) => ({
+      id, name, path, shared, locked, kind,
       openUrl: withCollection(`/preview-open/${encodeURIComponent(item.id)}/${index}`, collection)
     }))
   };
@@ -6412,7 +6439,7 @@ app.put('/api/items/:id/hub-txts', auth, ockitProject, (req, res) => {
     if (!shared && req.authUser?.role !== 'owner') return res.status(403).json({ error: '只有站主可以取消公開。' });
     const cfg = readCfg();
     const txts = new Map(listHubTxts(cfg, collection, item).filter(txt => txt.id).map(txt => [txt.id, txt]));
-    if (!ids.every(id => txts.has(id))) return res.status(404).json({ error: '找不到這個 TXT 附件，請重新開啟編輯器。' });
+    if (!ids.every(id => txts.has(id))) return res.status(404).json({ error: '找不到這個 TXT 或 HTML 附件，請重新開啟編輯器。' });
     for (const id of ids) {
       const txt = txts.get(id);
       if (shared && !txt.shared) {
@@ -6563,7 +6590,7 @@ function renderOckitEditorPreview(html, saveUrl, hostUrl) {
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>${/name="ockit-project-editor"\s+content="txt-hub"/.test(html) ? 'TXT 集中頁編輯器' : '角色頁面編輯器'}</title>
   <style>body{margin:0}iframe{display:block;width:100%;height:100vh;border:0}</style>
-  <script src="/ockit-host.js?v=5"></script>
+  <script src="/ockit-host.js?v=6"></script>
 </head>
 <body>
   <script>
@@ -6626,7 +6653,7 @@ app.get('/api/preview-share/:token/site/:access/*', async (req, res, next) => {
   const name = req.params[0] === 'index.html' ? entry : req.params[0];
   if (!item.ockitSite?.paths?.includes(name) || !fs.existsSync(path.join(root, entry))) return res.sendStatus(404);
   const hub = name === 'data.js' ? readTxtHub(share.collection, item) : null;
-  const isImage = getPreviewMediaMimeType(getExt(name)).startsWith('image/');
+  const isImage = /\.(?:png|jpe?g|gif|webp|svg|avif|bmp|ico)$/i.test(name);
   const revision = getOckitRevision(item);
   const freshImage = isImage && revision && req.query.rev === revision && !share.passwordHash;
   const cache = freshImage ? 'max-age=300' : isImage ? 'no-cache' : 'no-store';
@@ -6636,7 +6663,7 @@ app.get('/api/preview-share/:token/site/:access/*', async (req, res, next) => {
   }
   res.setHeader('Referrer-Policy', 'no-referrer');
   res.setHeader('X-Content-Type-Options', 'nosniff');
-  res.setHeader('Content-Security-Policy', 'sandbox allow-scripts allow-popups');
+  res.setHeader('Content-Security-Policy', 'sandbox allow-scripts allow-popups allow-downloads');
   if (hub) {
     const shared = new Map(listHubTxts(cfg, share.collection, item)
       .filter(txt => txt.id && txt.shared).map(txt => [txt.id, txt]));
@@ -6644,6 +6671,13 @@ app.get('/api/preview-share/:token/site/:access/*', async (req, res, next) => {
   }
   try {
     const key = path.relative(UPLOADS, path.join(root, name)).split(path.sep).join('/');
+    if (isImage && req.query.download === '1') {
+      const imageHub = readTxtHub(share.collection, item);
+      const asset = Object.values(imageHub?.assets || {}).find(asset => asset.path === name);
+      const filename = path.basename(String(asset?.name || name).replace(/\\/g, '/')) || path.basename(name);
+      res.attachment(filename);
+      return res.sendFile(name, { root });
+    }
     if (await sendOckitThumbnail(req, res, key)) return;
     if (req.query.preview === '1' && /\.(?:jpe?g|png|bmp)$/i.test(name)) {
       const source = fs.statSync(path.join(root, name), { throwIfNoEntry: false });

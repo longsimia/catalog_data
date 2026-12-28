@@ -7,12 +7,12 @@
     frame.title = '角色網站編輯器';
     frame.setAttribute('sandbox', 'allow-scripts allow-same-origin allow-downloads allow-popups');
     frame.referrerPolicy = 'no-referrer';
-    // TXT 的開啟網址只由網站提供，編輯器只能指定編號。
+    // TXT／HTML 附件的開啟網址只由網站提供，編輯器只能指定編號。
     let txts = [];
     const request = async (message) => {
       if (message.action === 'open') {
         const txt = txts.find(entry => entry.id === message.ref);
-        if (!txt) throw new Error('找不到這個 TXT 附件');
+        if (!txt) throw new Error('找不到這個附件');
         window.open(txt.openUrl, '_blank', 'noopener');
         return true;
       }
