@@ -35,7 +35,7 @@ const APP_TIME_ZONE = 'Asia/Taipei';
 const DEFAULT_PUBLIC_SHARE_ORIGIN = 'https://share.rikastudio.com';
 const OCKIT_EDITOR_ORIGIN = normalizeHttpOrigin(process.env.OCKIT_EDITOR_ORIGIN) || DEFAULT_PUBLIC_SHARE_ORIGIN;
 const OCKIT_EDITOR_SHARE_TOKEN = 'ockitEd1';
-// editor.html：相簿、角色頁編輯器；collection_editor.html：TXT 集中頁編輯器
+// editor.html：相簿、角色頁編輯器；collection_editor.html：集中頁編輯器
 const OCKIT_EDITOR_FILE = /^(?:collection_)?editor\.html$/i;
 const THUMB_MAX_EDGE = 400;
 const THUMB_QUALITY = 80;
@@ -5889,7 +5889,7 @@ function renderPreviewShareDocument(meta, styles, content, headExtra = '') {
 </html>`;
 }
 
-function renderPreviewSharePassword(token, site, meta, extra = '') {
+function renderPreviewSharePassword(token, site, meta) {
   const url = '/api/preview-share/' + encodeURIComponent(token) + '/auth';
   const authUrl = site ? url + '?site=' + encodeURIComponent(site) : url;
   return renderPreviewShareDocument(meta, `
@@ -5911,7 +5911,6 @@ function renderPreviewSharePassword(token, site, meta, extra = '') {
     </form>
     <p id="hint" role="status"></p>
   </main>
-  ${extra}
   <script>
     document.documentElement.dataset.theme = localStorage.getItem('theme-mode') === 'dark' ? 'dark' : 'light';
     const form = document.getElementById('password-form');
@@ -5972,6 +5971,7 @@ function ockitFaviconFromData(collection, item) {
   } catch {}
   return '';
 }
+const DEFAULT_HUB_FAVICON = 'data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciCiAgd2lkdGg9IjI0IgogIGhlaWdodD0iMjQiCiAgdmlld0JveD0iMCAwIDI0IDI0IgogIGZpbGw9Im5vbmUiCiAgc3Ryb2tlPSJjdXJyZW50Q29sb3IiCiAgc3Ryb2tlLXdpZHRoPSIxLjUiCiAgc3Ryb2tlLWxpbmVjYXA9InJvdW5kIgogIHN0cm9rZS1saW5lam9pbj0icm91bmQiCj4KICA8Y2lyY2xlIGN4PSIxMiIgY3k9IjEyIiByPSIxMCIgLz4KICA8cGF0aCBkPSJNMTIgMmExNC41IDE0LjUgMCAwIDAgMCAyMCAxNC41IDE0LjUgMCAwIDAgMC0yMCIgLz4KICA8cGF0aCBkPSJNMiAxMmgyMCIgLz4KPC9zdmc+Cg==';
 function renderSharedOckitSite(cfg, resolved, meta, accessToken) {
   const { item, share } = resolved;
   const origin = normalizeHttpOrigin(item.ockitSite.origin) || getPublicShareOrigin(cfg);
@@ -6000,14 +6000,17 @@ function renderSharedOckitSite(cfg, resolved, meta, accessToken) {
   }
   const src = JSON.stringify(url.href).replace(/</g, '\\u003c');
   const hub = readTxtHub(share.collection, item);
-  if (hub) return renderSharedTxtHub(cfg, resolved, meta, src, icon, hub);
+  if (hub) {
+    const hubIcon = !favicon || favicon === 'hub/default-favicon.png' || !icon
+      ? `<link rel="icon" type="image/svg+xml" href="${DEFAULT_HUB_FAVICON}">` : icon;
+    return renderSharedTxtHub(cfg, resolved, meta, src, hubIcon, hub);
+  }
   return renderPreviewShareDocument(meta, 'body{margin:0}iframe{display:block;width:100%;height:100vh;border:0}',
     `<iframe id="site" title="角色頁" sandbox="allow-scripts allow-popups" referrerpolicy="no-referrer"></iframe>
     <script>document.getElementById('site').src = ${src} + location.hash;</script>`, icon);
 }
 
-// 集中頁在隔離的 iframe 內執行，不能自行換頁：由外層確認是這個項目已公開的 TXT 後，
-// 才前往該 TXT 自己的公開網址。返回資訊只留在這個瀏覽器分頁，不寫進網址。
+// 集中頁前往附件時，由外層驗證公開權限後開啟新分頁；外部網址仍保留原本返回狀態。
 function renderSharedTxtHub(cfg, { item, share }, meta, src, icon, hub) {
   const urls = {};
   const files = listHubTxts(cfg, share.collection, item).filter(file => file.id && file.shared);
@@ -6017,7 +6020,7 @@ function renderSharedTxtHub(cfg, { item, share }, meta, src, icon, hub) {
     if (txt.id && txt.shared) urls[txt.id] = buildPreviewSharePath(txt.token, cfg);
   }
   return renderPreviewShareDocument(meta, 'body{margin:0}iframe{display:block;width:100%;height:100vh;height:100dvh;border:0}',
-    `<iframe id="site" title="TXT 集中頁" sandbox="allow-scripts allow-popups allow-downloads" referrerpolicy="no-referrer"></iframe>
+    `<iframe id="site" title="TXT 集中頁" sandbox="allow-scripts allow-popups" referrerpolicy="no-referrer"></iframe>
     <script>(() => {
       const site = document.getElementById('site');
       const urls = ${JSON.stringify(urls).replace(/</g, '\\u003c')};
@@ -6035,13 +6038,10 @@ function renderSharedTxtHub(cfg, { item, share }, meta, src, icon, hub) {
             state: saved && saved.hub === location.pathname ? saved.state : null }, '*');
         }
         if (message.type === 'txt-hub-open' && Object.prototype.hasOwnProperty.call(urls, message.id)) {
-          write('txt-hub-state', { hub: location.pathname, state: message.state });
-          write('txt-hub-from', { path: urls[message.id], hub: location.href });
-          location.href = urls[message.id];
+          window.open(urls[message.id], '_blank', 'noopener,noreferrer');
         }
         if (message.type === 'txt-hub-open-url' && Object.prototype.hasOwnProperty.call(links, message.id)) {
           write('txt-hub-state', { hub: location.pathname, state: message.state });
-          try { sessionStorage.removeItem('txt-hub-from'); } catch {}
           location.href = links[message.id];
         }
       });
@@ -6050,68 +6050,6 @@ function renderSharedTxtHub(cfg, { item, share }, meta, src, icon, hub) {
       });
       site.src = ${src} + location.hash;
     })();</script>`, icon);
-}
-
-// 團錄編輯器的匯出檔含可供匯入的 JSON 資料，以及專用的閱覽版 topbar。
-// 一般 HTML、CCF 原始團錄及編輯器本身不符合此格式，不注入返回介面。
-function isTrpgReadOnlyHtml(html) {
-  if (typeof html !== 'string') return false;
-  return /<script\b(?=[^>]*\sid\s*=\s*["']trpg-editor-meta["'])(?=[^>]*\stype\s*=\s*["']application\/json["'])[^>]*>/i.test(html) &&
-    /<div\b[^>]*\sid\s*=\s*["']topbar["'][^>]*>/i.test(html) &&
-    /<button\b[^>]*\sid\s*=\s*["']tth["'][^>]*>/i.test(html);
-}
-
-// 從集中頁開啟的 TXT／團錄閱覽版（含密碼頁）才會出現返回按鈕。
-const makeHubReturnScript = (trpgViewer = false) => `<script>(() => {
-  let from;
-  try { from = JSON.parse(sessionStorage.getItem('txt-hub-from')); } catch {}
-  if (!from || from.path !== location.pathname) return;
-  let hub;
-  try { hub = new URL(from.hub); } catch { return; }
-  if (hub.origin !== location.origin) return;
-  if (!from.length) {
-    from.length = history.length;
-    try { sessionStorage.setItem('txt-hub-from', JSON.stringify(from)); } catch {}
-  }
-  const back = () => {
-    if (history.length !== from.length) return location.assign(hub.href);
-    const timer = setTimeout(() => location.assign(hub.href), 1500);
-    addEventListener('pagehide', () => clearTimeout(timer), { once: true });
-    history.back();
-  };
-  const button = document.createElement('button');
-  button.type = 'button';
-  button.className = 'action-btn';
-  button.textContent = '返回集中頁';
-  button.addEventListener('click', back);
-  if (${trpgViewer}) {
-    const topbar = document.getElementById('topbar');
-    const theme = document.getElementById('tth');
-    if (!topbar || theme?.parentElement !== topbar || document.getElementById('txt-hub-return-btn')) return;
-    button.id = 'txt-hub-return-btn';
-    button.className = 'tbtn';
-    button.innerHTML = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" width="13" height="13" aria-hidden="true"><polyline points="15 18 9 12 15 6"/></svg><span>返回集中頁</span>';
-    theme.before(button);
-    // 手機版的主題及目錄位於功能選單，沿用同一選單的按鈕樣式與順序。
-    const mobileTheme = document.getElementById('vw-theme-menu-label')?.closest('button');
-    if (mobileTheme && topbar.contains(mobileTheme)) {
-      const mobileButton = button.cloneNode(true);
-      mobileButton.id = 'txt-hub-return-mobile-btn';
-      mobileButton.className = 'vw-mobile-menu-item';
-      mobileButton.addEventListener('click', back);
-      mobileTheme.before(mobileButton);
-    }
-  } else {
-    const actions = document.querySelector('.actions');
-    if (actions) actions.prepend(button);
-    else document.querySelector('main')?.append(button);
-  }
-})();</script>`;
-const HUB_RETURN_SCRIPT = makeHubReturnScript();
-const HUB_TRPG_RETURN_SCRIPT = makeHubReturnScript(true);
-function addHubTrpgReturn(html) {
-  const end = html.toLowerCase().lastIndexOf('</body>');
-  return end < 0 ? html + HUB_TRPG_RETURN_SCRIPT : html.slice(0, end) + HUB_TRPG_RETURN_SCRIPT + html.slice(end);
 }
 
 async function sendResolvedPreview(res, item, preview, previewIndex, options = {}) {
@@ -6177,10 +6115,7 @@ async function sendResolvedPreview(res, item, preview, previewIndex, options = {
       });
   res.setHeader('Content-Type', 'text/html; charset=utf-8');
   if (!options.shareMeta) return res.send(preview.html);
-  const html = addPreviewShareMetadata(preview.html, options.shareMeta);
-  if (preview.file?.ext !== '.txt') return res.send(html);
-  const end = html.lastIndexOf('</body>');
-  return res.send(html.slice(0, end) + HUB_RETURN_SCRIPT + html.slice(end));
+  return res.send(addPreviewShareMetadata(preview.html, options.shareMeta));
 }
 
 function sendTxtPreviewPayload(res, item, preview, options = {}) {
@@ -6266,16 +6201,14 @@ app.get('/preview-share/:token', async (req, res) => {
     const meta = getPreviewShareMeta(req, cfg, resolved);
     res.setHeader('Content-Type', 'text/html; charset=utf-8');
     if (access.requiresPassword) meta.accessScript = access.ok ? SHARE_UNLOCKED_SCRIPT : SHARE_LOCKED_SCRIPT;
-    const isTrpgViewer = resolved.preview.type === 'html-file' && isTrpgReadOnlyHtml(resolved.preview.text);
-    if (!access.ok) return res.send(renderPreviewSharePassword(req.params.token, getPublicShareSiteSlug(cfg), meta,
-      resolved.preview.file?.ext === '.txt' || isTrpgViewer ? HUB_RETURN_SCRIPT : ''));
+    if (!access.ok) return res.send(renderPreviewSharePassword(req.params.token, getPublicShareSiteSlug(cfg), meta));
     const accessToken = access.requiresPassword ? getPreviewShareAccessTokenFromReq(req) : '';
     if (isOckitIndex(resolved)) {
       return res.send(renderSharedOckitSite(cfg, resolved, meta, accessToken));
     }
     if (resolved.preview.type === 'html-file') {
       const html = addPreviewShareMetadata(applyNoContextMenuToHtml(resolved.preview.text), meta);
-      return res.send(isTrpgViewer ? addHubTrpgReturn(html) : html);
+      return res.send(html);
     }
     if (resolved.preview.type === 'media' || resolved.preview.type === 'pdf') {
       const url = getPublicPreviewContentUrl(cfg, req.params.token, accessToken);
@@ -6613,7 +6546,7 @@ function renderOckitEditorPreview(html, saveUrl, hostUrl) {
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>${/name="ockit-project-editor"\s+content="txt-hub"/.test(html) ? 'TXT 集中頁編輯器' : '角色頁面編輯器'}</title>
+  <title>${/name="ockit-project-editor"\s+content="txt-hub"/.test(html) ? '集中頁編輯器' : '角色頁面編輯器'}</title>
   <style>body{margin:0}iframe{display:block;width:100%;height:100vh;border:0}</style>
   <script src="/ockit-host.js?v=6"></script>
 </head>
@@ -6688,7 +6621,7 @@ app.get('/api/preview-share/:token/site/:access/*', async (req, res, next) => {
   }
   res.setHeader('Referrer-Policy', 'no-referrer');
   res.setHeader('X-Content-Type-Options', 'nosniff');
-  res.setHeader('Content-Security-Policy', 'sandbox allow-scripts allow-popups allow-downloads');
+  res.setHeader('Content-Security-Policy', 'sandbox allow-scripts allow-popups');
   if (hub) {
     const shared = new Map(listHubTxts(cfg, share.collection, item)
       .filter(txt => txt.id && txt.shared).map(txt => [txt.id, txt]));
@@ -6696,13 +6629,6 @@ app.get('/api/preview-share/:token/site/:access/*', async (req, res, next) => {
   }
   try {
     const key = path.relative(UPLOADS, path.join(root, name)).split(path.sep).join('/');
-    if (isImage && req.query.download === '1') {
-      const imageHub = readTxtHub(share.collection, item);
-      const asset = Object.values(imageHub?.assets || {}).find(asset => asset.path === name);
-      const filename = path.basename(String(asset?.name || name).replace(/\\/g, '/')) || path.basename(name);
-      res.attachment(filename);
-      return res.sendFile(name, { root });
-    }
     if (await sendOckitThumbnail(req, res, key)) return;
     if (req.query.preview === '1' && /\.(?:jpe?g|png|bmp)$/i.test(name)) {
       const source = fs.statSync(path.join(root, name), { throwIfNoEntry: false });
