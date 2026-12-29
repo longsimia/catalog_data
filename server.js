@@ -1822,6 +1822,14 @@ function sanitizeDownloadName(name, fallback = 'download') {
   return cleaned || fallback;
 }
 
+// TXT display names may contain punctuation not permitted in portable file paths.
+// Keep the physical name separate so file keys, ZIP paths and share links stay safe.
+function getTxtDisplayName(item, file) {
+  const storedName = String(file?.name || path.posix.basename(file?.key || 'document.txt'));
+  const displayName = item?.textEditMeta?.[file?.key]?.displayName;
+  return typeof displayName === 'string' && /\.txt$/i.test(displayName) ? displayName : storedName;
+}
+
 function makeAsciiDownloadFallback(name) {
   const parsed = path.parse(String(name || 'download'));
   const asciiBase = parsed.name
@@ -1898,6 +1906,7 @@ function getPreviewableFiles(item, collection = 'scenario', cfg = null) {
     seen.add(key);
     results.push({
       ...file,
+      ...(ext === '.txt' ? { name: getTxtDisplayName(item, file), relativePath: file.relativePath || path.posix.basename(file.key) } : {}),
       ext,
       abs: file.abs || path.join(UPLOADS, file.key)
     });
@@ -3276,7 +3285,7 @@ function renderTextPreviewPage(item, file, text, options = {}) {
   const isTxt = file.ext === '.txt';
   const previewLabel = getPreviewLabel(file);
   const fileNameRaw = String(file?.name || path.basename(file?.key || 'document'));
-  const txtMainTitleRaw = path.parse(fileNameRaw).name || previewLabel;
+  const txtMainTitleRaw = (isTxt ? fileNameRaw.replace(/\.txt$/i, '') : path.parse(fileNameRaw).name) || previewLabel;
   const pageTitle = escapeXml(isTxt ? txtMainTitleRaw : previewLabel);
   const normalizedText = String(text || '').replace(/\r\n/g, '\n').replace(/\r/g, '\n');
   const rawBody = escapeXml(normalizedText);
@@ -3299,7 +3308,7 @@ function renderTextPreviewPage(item, file, text, options = {}) {
     updatedByLabel: options.updatedByLabel || ''
   });
   const noContextMenuScript = options.disableContextMenu ? `\n  ${getNoContextMenuScript()}` : '';
-  const filenameValue = escapeXml(path.parse(fileNameRaw).name || fileNameRaw);
+  const filenameValue = escapeXml((isTxt ? txtMainTitleRaw : path.parse(fileNameRaw).name) || fileNameRaw);
   const selectedEncoding = normalizeTextEncodingChoice(options.selectedEncoding) || 'auto';
   const detectedEncoding = normalizeTextEncodingChoice(options.detectedEncoding) || 'utf8';
   const getEncodingLabel = encoding => {
@@ -4305,7 +4314,7 @@ function resolvePreview(item, previewIndex = 0, collection = 'scenario', preferr
   const text = file.ext === '.txt' ? (textMeta?.text || '') : getPreviewSourceText(file, selectedEncoding);
   return {
     type: 'html',
-    filename: `${path.parse(file.name).name}.html`,
+    filename: `${file.ext === '.txt' ? file.name.replace(/\.txt$/i, '') : path.parse(file.name).name}.html`,
     label: getPreviewLabel(file),
     file,
     text,
@@ -5466,7 +5475,7 @@ function buildDownloadListData(item, collection, mode = 'scenario') {
     const mediaPath = downloadPath + '?media=1';
     return {
       index: file.index,
-      name: path.posix.basename(String(file.relativePath || file.name || path.basename(file.key || 'download')).replace(/\\/g, '/')),
+      name: getExt(file.key) === '.txt' ? getTxtDisplayName(item, file) : path.posix.basename(String(file.relativePath || file.name || path.basename(file.key || 'download')).replace(/\\/g, '/')),
       relativePath: file.relativePath || file.name,
       url: withCollection(downloadPath, collection),
       key: file.key || '',
@@ -5510,7 +5519,7 @@ function buildPreviewListData(item, collection, cfg) {
     const openPath = `/preview-open/${encodeURIComponent(item.id)}/${index}`;
     return {
       index,
-      name: path.posix.basename(String(relativePath).replace(/\\/g, '/')),
+      name: file.ext === '.txt' ? file.name : path.posix.basename(String(relativePath).replace(/\\/g, '/')),
       relativePath,
       url: withCollection(openPath, collection),
       mediaUrl: streamUrl || (isMedia
@@ -6965,16 +6974,38 @@ app.get('/api/preview/:id/:index/text', auth, (req, res) => {
 });
 
 function renameTxtPreviewFile(collection, item, file, requestedName = '') {
-  const raw = String(requestedName || '').trim();
+  const raw = String(requestedName || '').replace(/[\u0000-\u001F\u007F]/g, '').trim();
   if (!raw) return { key: file.key, name: file.name, abs: file.abs };
-  const currentExt = path.extname(file.name || file.key || '.txt') || '.txt';
-  const parsed = path.parse(raw);
-  const nextBase = sanitizeDownloadName(parsed.name || raw, path.parse(file.name || 'document').name || 'document');
-  const finalName = `${nextBase}${currentExt}`;
-  if (finalName === file.name) return { key: file.key, name: file.name, abs: file.abs };
+  const currentStoredName = path.posix.basename(file.key || 'document.txt');
+  const currentExt = path.posix.extname(currentStoredName) || '.txt';
+  const displayBase = raw.replace(/\.txt$/i, '').trim();
+  if (!displayBase) return { key: file.key, name: file.name, abs: file.abs };
+  const displayName = `${displayBase}${currentExt}`;
+  if (displayName === file.name) return { key: file.key, name: file.name, abs: file.abs };
+  let nextBase = sanitizeDownloadName(displayBase, currentStoredName.slice(0, -currentExt.length) || 'document');
+  if (/^(?:CON|PRN|AUX|NUL|COM[1-9]|LPT[1-9])(?:\.|$)/i.test(nextBase)) nextBase = `_${nextBase}`;
+  let finalName = `${nextBase}${currentExt}`;
   const currentDir = path.posix.dirname(file.key || '');
-  const nextKey = (currentDir && currentDir !== '.') ? path.posix.join(currentDir, finalName) : finalName;
-  const nextAbs = path.join(UPLOADS, nextKey);
+  const keyFor = name => (currentDir && currentDir !== '.') ? path.posix.join(currentDir, name) : name;
+  let nextKey = keyFor(finalName);
+  let nextAbs = path.join(UPLOADS, nextKey);
+  // Different display names can resolve to the same portable filename.
+  if (finalName !== displayName && nextKey !== file.key && fs.existsSync(nextAbs)) {
+    finalName = `${nextBase}-${sha256(displayName).slice(0, 8)}${currentExt}`;
+    nextKey = keyFor(finalName);
+    nextAbs = path.join(UPLOADS, nextKey);
+  }
+  function saveDisplayName(key, storedName) {
+    item.textEditMeta = item.textEditMeta && typeof item.textEditMeta === 'object' ? item.textEditMeta : {};
+    const meta = { ...item.textEditMeta[key] };
+    if (displayName !== storedName) meta.displayName = displayName;
+    else delete meta.displayName;
+    item.textEditMeta[key] = meta;
+  }
+  if (nextKey === file.key) {
+    saveDisplayName(file.key, currentStoredName);
+    return { key: file.key, name: displayName, abs: file.abs };
+  }
   if (fs.existsSync(nextAbs)) throw new Error('已存在同名 TXT 檔案，請改用其他檔名。');
   fs.renameSync(file.abs, nextAbs);
 
@@ -6991,13 +7022,14 @@ function renameTxtPreviewFile(collection, item, file, requestedName = '') {
     return { ...entry, key: nextKey, name: finalName, relativePath: nextRelativePath };
   });
   if (item.downloadKey === file.key) item.downloadKey = nextKey;
-  if (item.downloadName === file.name || item.downloadFiles.length === 1) item.downloadName = finalName;
+  if (item.downloadName === currentStoredName || item.downloadFiles.length === 1) item.downloadName = finalName;
   if (item.textEditMeta && typeof item.textEditMeta === 'object' && item.textEditMeta[file.key]) {
     item.textEditMeta[nextKey] = item.textEditMeta[file.key];
     delete item.textEditMeta[file.key];
   }
+  saveDisplayName(nextKey, finalName);
   moveTextHistoryVersions(collection, item?.id, file.key, nextKey);
-  return { key: nextKey, name: finalName, abs: nextAbs };
+  return { key: nextKey, name: displayName, abs: nextAbs };
 }
 
 app.put('/api/preview/:id/:index', auth, (req, res) => {

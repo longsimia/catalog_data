@@ -6020,7 +6020,8 @@ function buildPreviewFileTree(files) {
   (Array.isArray(files) ? files : []).forEach((file, index) => {
     const rel = String(file?.relativePath || file?.name || `file-${index + 1}`).replace(/\\/g, '/');
     const parts = rel.split('/').filter(Boolean);
-    const name = parts.pop() || (file?.name || `file-${index + 1}`);
+    const pathName = parts.pop() || (file?.name || `file-${index + 1}`);
+    const name = /\.txt$/i.test(pathName) && file?.name ? file.name : pathName;
     let node = root;
     let currentPath = '';
     parts.forEach(part => {
